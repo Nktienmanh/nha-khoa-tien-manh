@@ -2,7 +2,7 @@
 import {
   auth, db, BRAND, VENDOR_EMAIL, onAuthStateChanged, signInWithEmailAndPassword, signOut,
   createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail,
-  doc, getDoc, getDocs, updateDoc, collection, query, where, writeBatch, serverTimestamp, Timestamp,
+  doc, getDoc, getDocs, updateDoc, deleteDoc, collection, query, where, writeBatch, serverTimestamp, Timestamp,
 } from "./fb.js";
 import { $, $$, esc, fmtDate, daysLeft, toast, errMsg, openForm, confirmBox, toDate } from "./ui.js";
 
@@ -15,10 +15,13 @@ const PLANS = {
   "Chuỗi phòng khám": { maxUsers: 50 },
 };
 const DURATIONS = [
-  { value: "0.25", label: "Dùng thử 7 ngày" }, { value: "1", label: "1 tháng" }, { value: "3", label: "3 tháng" },
+  { value: "0.25", label: "7 ngày" }, { value: "1", label: "1 tháng" }, { value: "3", label: "3 tháng" },
   { value: "6", label: "6 tháng" }, { value: "12", label: "12 tháng" }, { value: "24", label: "24 tháng" },
   { value: "1200", label: "Vĩnh viễn (100 năm)" },
 ];
+// Số ngày của mã kích hoạt tự do (phòng khám tự áp mã -> rules kiểm tra theo ngày)
+const DAYS = { "0.25": 7, "1": 31, "3": 92, "6": 183, "12": 366, "24": 731, "1200": 36525 };
+const durLabel = (days) => (DURATIONS.find((d) => DAYS[d.value] === days) || { label: days + " ngày" }).label;
 // Các collection dữ liệu của app (giống firebase-adapter.js)
 const DATA_COLS = ["patients", "exams", "treatmentPlans", "treatmentSessions", "prescriptions", "images", "labOrders", "appointments", "careTasks", "transactions", "staff", "users", "services", "serviceGroups", "toothConditions", "medicines", "materials", "stockMoves", "branches", "sources", "txCategories", "logs", "imageData"];
 
@@ -140,19 +143,26 @@ async function renderAdmin(user) {
       <div class="page-head" style="margin-bottom:10px">
         <div class="toolbar"><input id="q" placeholder="Tìm phòng khám, SĐT…"><select id="filter">
           <option value="">Tất cả</option><option value="active">Đang hoạt động</option><option value="soon">Sắp hết hạn (≤15 ngày)</option>
-          <option value="expired">Hết hạn</option><option value="suspended">Tạm khoá</option><option value="pending">Chưa kích hoạt</option></select></div>
+          <option value="trial">Dùng thử</option><option value="expired">Hết hạn</option><option value="suspended">Tạm khoá</option><option value="pending">Chưa kích hoạt</option></select></div>
         <button class="btn primary" id="new">+ Cấp bản quyền mới</button></div>
-      <div id="tbl"></div></div></div>`;
+      <div id="tbl"></div></div>
+    <div class="card" style="margin-top:16px">
+      <div class="page-head" style="margin-bottom:10px"><h3 style="margin:0">Mã kích hoạt đã phát hành</h3>
+        <div class="toolbar"><select id="lfilter"><option value="unused">Chưa dùng</option><option value="used">Đã dùng</option><option value="">Tất cả</option></select></div></div>
+      <div id="ltbl"></div></div></div>`;
   $("#out").onclick = () => signOut(auth);
   $("#new").onclick = newLicense;
   $("#q").oninput = draw;
   $("#filter").onchange = draw;
+  $("#lfilter").onchange = drawLic;
   await load();
   checkLegacy();
 }
 
+let LICS = [];
 async function load() {
-  const snap = await getDocs(collection(db, "tenants"));
+  const [snap, ls] = await Promise.all([getDocs(collection(db, "tenants")), getDocs(collection(db, "licenses"))]);
+  LICS = ls.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => toDate(b.createdAt) - toDate(a.createdAt));
   ALL = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => toDate(b.createdAt) - toDate(a.createdAt));
   const c = { active: 0, soon: 0, expired: 0, suspended: 0, pending: 0 };
   ALL.forEach((t) => c[stateOf(t)]++);
@@ -161,8 +171,10 @@ async function load() {
     <div class="stat"><div class="k">Đang hoạt động</div><div class="v">${c.active + c.soon}</div></div>
     <div class="stat"><div class="k">Sắp hết hạn</div><div class="v">${c.soon}</div></div>
     <div class="stat"><div class="k">Hết hạn / khoá</div><div class="v">${c.expired + c.suspended}</div></div>
-    <div class="stat"><div class="k">Chưa kích hoạt</div><div class="v">${c.pending}</div></div>`;
+    <div class="stat"><div class="k">Đang dùng thử</div><div class="v">${ALL.filter((t) => t.trial && daysLeft(t.expiresAt) > 0).length}</div></div>
+    <div class="stat"><div class="k">Mã chưa dùng</div><div class="v">${LICS.filter((l) => !l.activatedBy).length}</div></div>`;
   draw();
+  drawLic();
 }
 
 function stateOf(t) {
@@ -170,11 +182,12 @@ function stateOf(t) {
   const left = daysLeft(t.expiresAt);
   if (left <= 0) return "expired";
   if (!t.ownerUid) return "pending";
+  if (t.trial) return "trial";
   return left <= 15 ? "soon" : "active";
 }
 const STATE_LABEL = {
   active: ["Hoạt động", "ok"], soon: ["Sắp hết hạn", "warn"], expired: ["Hết hạn", "err"],
-  suspended: ["Tạm khoá", "err"], pending: ["Chưa kích hoạt", "info"],
+  suspended: ["Tạm khoá", "err"], pending: ["Chưa kích hoạt", "info"], trial: ["Dùng thử", "info"],
 };
 
 function draw() {
@@ -183,14 +196,14 @@ function draw() {
     const s = stateOf(t);
     if (f === "active" && !(s === "active" || s === "soon")) return false;
     if (f && f !== "active" && s !== f) return false;
-    return !q || [t.name, t.contactName, t.contactPhone, t.id].some((v) => (v || "").toLowerCase().includes(q));
+    return !q || [t.name, t.contactName, t.contactPhone, t.ownerEmail, t.id].some((v) => (v || "").toLowerCase().includes(q));
   });
   $("#tbl").innerHTML = rows.length ? `<div class="table-wrap"><table><thead><tr>
     <th>Phòng khám</th><th>Liên hệ</th><th>Gói</th><th>Tài khoản</th><th>Hết hạn</th><th>Trạng thái</th><th></th></tr></thead><tbody>
     ${rows.map((t) => {
       const [l, c] = STATE_LABEL[stateOf(t)], left = daysLeft(t.expiresAt);
       return `<tr><td><b>${esc(t.name)}</b><div class="muted" style="font-size:12px">${esc(t.id)}</div></td>
-        <td>${esc(t.contactName)}<div class="muted">${esc(t.contactPhone)}</div></td>
+        <td>${esc(t.contactName || t.ownerEmail)}<div class="muted">${esc(t.contactPhone)}</div></td>
         <td>${esc(t.plan)}</td><td>${t.userCount || 0}/${t.maxUsers || 0}</td>
         <td>${fmtDate(t.expiresAt)}<div class="muted">${left > 0 ? `còn ${left} ngày` : ""}</div></td>
         <td><span class="pill ${c}">${l}</span></td>
@@ -201,50 +214,67 @@ function draw() {
   $$("[data-more]").forEach((b) => (b.onclick = () => details(ALL.find((t) => t.id === b.dataset.more))));
 }
 
-// ---------- Cấp bản quyền mới ----------
+// ---------- Cấp mã kích hoạt mới ----------
+// Mã "tự do": khách dùng để tạo phòng khám mới (tự đặt tên) hoặc gia hạn phòng khám đang dùng thử / hết hạn
 function newLicense() {
   openForm({
-    title: "Cấp bản quyền cho phòng khám mới",
+    title: "Cấp mã kích hoạt",
     fields: [
-      { name: "name", label: "Tên phòng khám", required: true, full: true },
-      { name: "contactName", label: "Người liên hệ" },
-      { name: "contactPhone", label: "SĐT liên hệ" },
+      { name: "forName", label: "Cấp cho (tên khách / phòng khám — để ghi nhớ)", full: true },
+      { name: "contactPhone", label: "SĐT khách" },
       { name: "plan", label: "Gói", type: "select", options: Object.keys(PLANS) },
       { name: "maxUsers", label: "Số tài khoản tối đa (trống = theo gói)", type: "number" },
       { name: "months", label: "Thời hạn", type: "select", value: "12", options: DURATIONS },
+      { name: "count", label: "Số lượng mã", type: "number", value: 1 },
       { name: "note", label: "Ghi chú nội bộ", type: "textarea", full: true },
     ],
-    submitText: "Tạo mã bản quyền",
+    submitText: "Tạo mã",
     onSubmit: async (d) => {
-      const expires = expiryFrom(Date.now(), d.months);
-      const tRef = doc(collection(db, "tenants"));
-      const key = genKey();
+      const n = Math.min(50, Math.max(1, Number(d.count) || 1));
+      const maxUsers = d.maxUsers === "" || d.maxUsers == null ? PLANS[d.plan].maxUsers : Number(d.maxUsers);
+      const days = DAYS[d.months];
+      const keys = Array.from({ length: n }, genKey);
       const b = writeBatch(db);
-      b.set(tRef, {
-        name: d.name, contactName: d.contactName, contactPhone: d.contactPhone, note: d.note,
-        plan: d.plan, maxUsers: d.maxUsers === "" ? PLANS[d.plan].maxUsers : Number(d.maxUsers),
-        userCount: 0, status: "active", ownerUid: null,
-        expiresAt: Timestamp.fromDate(expires), createdAt: serverTimestamp(),
-      });
-      b.set(doc(db, "licenses", key), { tenantId: tRef.id, activatedBy: null, activatedAt: null, createdAt: serverTimestamp() });
+      keys.forEach((k) => b.set(doc(db, "licenses", k), {
+        plan: d.plan, maxUsers, days, tenantId: null, activatedBy: null, activatedAt: null,
+        forName: d.forName || "", contactPhone: d.contactPhone || "", note: d.note || "", createdAt: serverTimestamp(),
+      }));
       await b.commit();
       await load();
-      showKey(d.name, key, expires);
+      showKeys(keys, { plan: d.plan, maxUsers, days, forName: d.forName });
     },
   });
 }
 
-function showKey(name, key, expires) {
+function showKeys(keys, { plan, maxUsers, days, forName }) {
   const wrap = document.createElement("div");
   wrap.className = "modal-back";
-  const msg = `Mã bản quyền phần mềm ${BRAND} cho ${name}:\n${key}\nHạn dùng: ${fmtDate(expires)}\n\nCách kích hoạt: mở ${location.origin}/ → bấm "Kích hoạt bản quyền" → nhập mã, họ tên, email và mật khẩu của chủ phòng khám.`;
-  wrap.innerHTML = `<div class="modal small"><div class="modal-head"><h3>Đã tạo bản quyền</h3></div>
-    <div class="modal-body"><p>Gửi mã này cho <b>${esc(name)}</b>. Mã chỉ kích hoạt được <b>1 lần</b>.</p>
-    <div class="key">${esc(key)}</div><p class="muted">Hạn dùng: ${fmtDate(expires)}</p></div>
+  const msg = `Mã kích hoạt phần mềm ${BRAND}${forName ? " cho " + forName : ""}:\n${keys.join("\n")}\nGói ${plan} (tối đa ${maxUsers} tài khoản) — thời hạn ${durLabel(days)} tính từ ngày kích hoạt.\n\nCách dùng:\n• Chưa có tài khoản: mở ${location.origin}/ → bấm "Tôi có mã kích hoạt" → nhập mã, tên phòng khám, email, mật khẩu.\n• Đang dùng thử / đã hết hạn: đăng nhập → bấm "Nhập mã kích hoạt" trên thanh thông báo (dữ liệu giữ nguyên).`;
+  wrap.innerHTML = `<div class="modal small"><div class="modal-head"><h3>Đã tạo ${keys.length} mã</h3></div>
+    <div class="modal-body"><p>Gói <b>${esc(plan)}</b> · ${maxUsers} tài khoản · ${esc(durLabel(days))}. Mỗi mã dùng được <b>1 lần</b>.</p>
+    ${keys.map((k) => `<div class="key">${esc(k)}</div>`).join("")}</div>
     <div class="modal-foot"><button class="btn ghost" data-copy>Sao chép tin nhắn</button><button class="btn primary" data-close>Xong</button></div></div>`;
   document.body.appendChild(wrap);
   $("[data-close]", wrap).onclick = () => wrap.remove();
   $("[data-copy]", wrap).onclick = async () => { await navigator.clipboard.writeText(msg); toast("Đã sao chép"); };
+}
+
+function drawLic() {
+  const f = $("#lfilter").value;
+  const nameOf = (tid) => ALL.find((t) => t.id === tid)?.name || "";
+  const rows = LICS.filter((l) => !f || (f === "used" ? l.activatedBy : !l.activatedBy));
+  $("#ltbl").innerHTML = rows.length ? `<div class="table-wrap"><table><thead><tr><th>Mã</th><th>Gói</th><th>Thời hạn</th><th>Cấp cho</th><th>Trạng thái</th><th></th></tr></thead><tbody>
+    ${rows.map((l) => `<tr><td><code style="user-select:all">${esc(l.id)}</code><div class="muted" style="font-size:12px">${fmtDate(l.createdAt)}</div></td>
+      <td>${esc(l.plan || "(gắn sẵn phòng khám)")}${l.maxUsers ? ` · ${l.maxUsers} TK` : ""}</td>
+      <td>${l.days ? esc(durLabel(l.days)) : ""}</td>
+      <td>${esc(l.forName)}<div class="muted">${esc(l.contactPhone)}</div></td>
+      <td>${l.activatedBy ? `<span class="pill ok">Đã dùng ${fmtDate(l.activatedAt)}</span><div class="muted">${esc(nameOf(l.tenantId))}</div>` : `<span class="pill info">Chưa dùng</span>`}</td>
+      <td class="right">${l.activatedBy ? "" : `<button class="btn sm danger" data-del="${esc(l.id)}">Huỷ mã</button>`}</td></tr>`).join("")}
+    </tbody></table></div>` : `<div class="empty">Không có mã nào</div>`;
+  $$("[data-del]").forEach((btn) => (btn.onclick = async () => {
+    if (!(await confirmBox(`Huỷ mã ${btn.dataset.del}? Mã này sẽ không dùng được nữa.`))) return;
+    try { await deleteDoc(doc(db, "licenses", btn.dataset.del)); toast("Đã huỷ mã"); load(); } catch (e) { toast(errMsg(e), "err"); }
+  }));
 }
 
 // ---------- Gia hạn ----------
@@ -319,7 +349,7 @@ async function details(t) {
       b.set(doc(db, "licenses", key), { tenantId: t.id, activatedBy: null, activatedAt: null, createdAt: serverTimestamp() });
       await b.commit();
       close(); await load();
-      showKey(t.name, key, toDate(t.expiresAt));
+      showKeys([key], { plan: t.plan, maxUsers: t.maxUsers, days: Math.max(1, daysLeft(t.expiresAt)), forName: t.name });
     } catch (e) { toast(errMsg(e), "err"); }
   };
 }

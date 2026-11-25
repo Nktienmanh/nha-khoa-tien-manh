@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nhận mã kích hoạt</title>
+  <link rel="icon" href="/img/logo.svg">
+  <script src="/firebase-config.js"></script>
+  <style>
+    :root { --bg: #f4f7fb; --card: #fff; --ink: #1f2937; --muted: #6b7280; --pri: #0e7490; --line: #e5e7eb; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.55; }
+    .wrap { max-width: 760px; margin: 0 auto; padding: 32px 16px 48px; }
+    h1 { font-size: 26px; margin: 8px 0 4px; }
+    h2 { font-size: 18px; margin: 0 0 12px; }
+    .muted { color: var(--muted); }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-top: 16px; }
+    ol { margin: 0; padding-left: 20px; } li { margin: 6px 0; }
+    .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .plan { border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+    .plan b { display: block; font-size: 16px; } .plan .price { color: var(--pri); font-weight: 700; margin-top: 6px; }
+    .contacts { display: flex; flex-wrap: wrap; gap: 10px; }
+    .btn { display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); background: #fff; color: var(--ink); text-decoration: none; font-weight: 600; }
+    .btn.pri { background: var(--pri); border-color: var(--pri); color: #fff; }
+    code { background: #eef2f7; padding: 2px 6px; border-radius: 6px; }
+    textarea { width: 100%; min-height: 110px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <a href="/" class="muted" style="text-decoration:none">← Về trang đăng nhập</a>
+    <h1>Nhận mã kích hoạt</h1>
+    <div class="muted" id="brand"></div>
+
+    <div class="card">
+      <h2>Các bước</h2>
+      <ol>
+        <li>Chọn gói phù hợp bên dưới và liên hệ nhà cung cấp qua một trong các kênh ở mục <b>Liên hệ</b>.</li>
+        <li>Gửi kèm <b>tên phòng khám</b> và <b>email đăng nhập</b> của chủ phòng khám (dùng nút "Sao chép tin nhắn" cho nhanh).</li>
+        <li>Nhận mã dạng <code>NK-XXXX-XXXX-XXXX-XXXX</code>.</li>
+        <li>Đăng nhập phần mềm → bấm <b>Nhập mã kích hoạt</b> trên thanh thông báo (đang dùng thử / đã hết hạn — dữ liệu giữ nguyên).<br>
+          Chưa có tài khoản? Ở màn hình đăng nhập bấm <b>Tôi có mã kích hoạt</b>.</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h2>Các gói</h2>
+      <div class="plans" id="plans"></div>
+      <p class="muted" style="margin-bottom:0">Dùng thử miễn phí 7 ngày gói Cơ bản — mỗi email 1 lần, bấm "Đăng ký dùng thử" ở <a href="/">trang đăng nhập</a>.</p>
+    </div>
+
+    <div class="card">
+      <h2>Liên hệ</h2>
+      <div class="contacts" id="contacts"></div>
+      <div id="bank" class="muted" style="margin-top:12px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Tin nhắn mẫu</h2>
+      <textarea id="msg"></textarea>
+      <div style="margin-top:10px"><button class="btn pri" id="copy" type="button">Sao chép tin nhắn</button></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const C = window.APP_CONTACT || {}, P = window.APP_PRICING || [], brand = window.APP_BRAND || 'Phần mềm Nha Khoa';
+      const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      document.getElementById('brand').textContent = brand;
+      document.getElementById('plans').innerHTML = P.map(p =>
+        `<div class="plan"><b>${esc(p.plan)}</b><span class="muted">Tối đa ${esc(p.users)} tài khoản</span><div class="price">${esc(p.price)}</div></div>`).join('');
+      const msg = `Chào anh/chị, tôi muốn mua mã kích hoạt ${brand}.\nGói: \nThời hạn: \nTên phòng khám: \nEmail đăng nhập: \nSố điện thoại: `;
+      document.getElementById('msg').value = msg;
+      const links = [];
+      const zalo = String(C.zalo || '').replace(/\D/g, ''), phone = String(C.phone || '').replace(/[^\d+]/g, '');
+      if (zalo) links.push(`<a class="btn pri" href="https://zalo.me/${zalo}" target="_blank" rel="noopener">💬 Zalo ${esc(C.zalo)}</a>`);
+      if (phone) links.push(`<a class="btn" href="tel:${phone}">📞 Gọi ${esc(C.phone)}</a>`);
+      if (C.facebook) links.push(`<a class="btn" href="${esc(C.facebook)}" target="_blank" rel="noopener">📘 Facebook</a>`);
+      if (C.email) links.push(`<a class="btn" id="mail" href="#">✉️ ${esc(C.email)}</a>`);
+      document.getElementById('contacts').innerHTML = links.join('') || '<span class="muted">Chưa cấu hình thông tin liên hệ.</span>';
+      document.getElementById('mail')?.addEventListener('click', e => {
+        e.preventDefault();
+        location.href = `mailto:${C.email}?subject=${encodeURIComponent('Mua mã kích hoạt ' + brand)}&body=${encodeURIComponent(document.getElementById('msg').value)}`;
+      });
+      if (C.bank) document.getElementById('bank').textContent = 'Chuyển khoản: ' + C.bank;
+      document.getElementById('copy').onclick = async () => {
+        const b = document.getElementById('copy');
+        try { await navigator.clipboard.writeText(document.getElementById('msg').value); b.textContent = 'Đã sao chép ✓'; }
+        catch { document.getElementById('msg').select(); b.textContent = 'Nhấn Ctrl+C để sao chép'; }
+        setTimeout(() => (b.textContent = 'Sao chép tin nhắn'), 2000);
+      };
+    })();
+  </script>
+</body>
+</html>

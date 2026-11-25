@@ -6,6 +6,7 @@ rules_version = '2';
 //  licenses/{key}            Mã bản quyền
 //  tenants/{tid}             Phòng khám: gói, hạn dùng, số tài khoản
 //  members/{uid}             Tài khoản thuộc phòng khám nào, quyền admin/staff
+//  trials/{email}            Email đã dùng thử (mỗi email 1 lần)
 //  tenants/{tid}/<col>/{id}  Dữ liệu nghiệp vụ riêng của phòng khám
 //
 //  - Mỗi phòng khám chỉ thấy dữ liệu của mình.
@@ -19,6 +20,10 @@ service cloud.firestore {
     function memberPath(u) { return /databases/$(database)/documents/members/$(u); }
     function tenantPath(t) { return /databases/$(database)/documents/tenants/$(t); }
     function licensePath(k) { return /databases/$(database)/documents/licenses/$(k); }
+    function trialPath(e) { return /databases/$(database)/documents/trials/$(e); }
+    function myEmail() { return request.auth.token.email.lower(); }
+    // Cho phép lệch đồng hồ máy khách tối đa 1 giờ khi tính hạn dùng
+    function slack() { return duration.value(1, "h"); }
 
     // Người phát hành bản quyền: Gmail chủ (đăng nhập Google, email đã xác minh)
     // hoặc tài khoản được thêm vào collection admins (cấp quyền phát hành cho người khác sau này)
@@ -37,6 +42,36 @@ service cloud.firestore {
     function notSuspended(tid) { return tenant(tid).status != 'suspended'; }
     function licenseActive(tid) { return tenant(tid).status == 'active' && tenant(tid).expiresAt > request.time; }
     function onlyChanges(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    function validName(n) { return n is string && n.size() > 0 && n.size() <= 120; }
+
+    // Mã kích hoạt "tự do" (tenantId == null): áp vào phòng khám tid, cộng thêm lic.days ngày tính từ base
+    function codeOk(d, key, base, tid) {
+      let lic = get(licensePath(key)).data;
+      let after = getAfter(licensePath(key)).data;
+      return lic.activatedBy == null && lic.tenantId == null && lic.days is int
+        && after.activatedBy == uid() && after.tenantId == tid
+        && d.plan == lic.plan && d.maxUsers == lic.maxUsers
+        && d.expiresAt is timestamp
+        && d.expiresAt <= base + duration.value(lic.days, "d") + slack();
+    }
+
+    // Tự tạo phòng khám: dùng thử 7 ngày (mỗi email 1 lần) hoặc bằng mã kích hoạt tự do
+    function selfTenantOk(tid) {
+      let d = request.resource.data;
+      return signedIn() && request.auth.token.email != null
+        && !exists(memberPath(uid()))
+        && d.keys().hasOnly(["name", "plan", "maxUsers", "userCount", "status", "expiresAt", "ownerUid", "ownerEmail", "trial", "licenseKey", "createdAt"])
+        && validName(d.name)
+        && d.ownerUid == uid() && d.ownerEmail == myEmail()
+        && d.userCount == 1 && d.status == "active" && d.createdAt == request.time
+        && getAfter(memberPath(uid())).data.tenantId == tid
+        && getAfter(memberPath(uid())).data.role == "admin"
+        && ((d.trial == true && d.plan == "Cơ bản" && d.maxUsers == 5
+              && d.expiresAt is timestamp
+              && d.expiresAt <= request.time + duration.value(7, "d") + slack()
+              && !exists(trialPath(myEmail())) && existsAfter(trialPath(myEmail())))
+          || (d.trial == false && d.licenseKey is string && codeOk(d, d.licenseKey, request.time, tid)));
+    }
 
     // ---------- Nhà cung cấp ----------
     match /admins/{adminUid} {
@@ -54,7 +89,29 @@ service cloud.firestore {
             && onlyChanges(['activatedBy', 'activatedAt'])
             && request.resource.data.activatedBy == uid()
             && request.resource.data.activatedAt == request.time
-            && getAfter(memberPath(uid())).data.tenantId == resource.data.tenantId);
+            && getAfter(memberPath(uid())).data.tenantId == resource.data.tenantId)
+        // Mã tự do: gắn vào phòng khám của chính mình (tạo mới hoặc gia hạn) trong cùng lô ghi
+        || (signedIn()
+            && resource.data.activatedBy == null
+            && resource.data.tenantId == null
+            && onlyChanges(["activatedBy", "activatedAt", "tenantId"])
+            && request.resource.data.activatedBy == uid()
+            && request.resource.data.activatedAt == request.time
+            && getAfter(memberPath(uid())).data.tenantId == request.resource.data.tenantId
+            && getAfter(tenantPath(request.resource.data.tenantId)).data.licenseKey == key);
+    }
+
+    // ---------- Dùng thử: mỗi email chỉ 1 lần ----------
+    match /trials/{email} {
+      allow get: if isVendor() || (signedIn() && request.auth.token.email != null && email == myEmail());
+      allow list: if isVendor();
+      allow create: if signedIn() && request.auth.token.email != null && email == myEmail()
+        && request.resource.data.keys().hasOnly(["uid", "tenantId", "createdAt"])
+        && request.resource.data.uid == uid()
+        && request.resource.data.createdAt == request.time
+        && getAfter(tenantPath(request.resource.data.tenantId)).data.ownerUid == uid()
+        && getAfter(tenantPath(request.resource.data.tenantId)).data.trial == true;
+      allow update, delete: if isVendor();   // xoá để cho email đó dùng thử lại
     }
 
     // ---------- Thành viên ----------
@@ -73,6 +130,14 @@ service cloud.firestore {
             && get(licensePath(request.resource.data.licenseKey)).data.activatedBy == null
             && get(licensePath(request.resource.data.licenseKey)).data.tenantId == request.resource.data.tenantId
             && getAfter(licensePath(request.resource.data.licenseKey)).data.activatedBy == uid()
+            && getAfter(tenantPath(request.resource.data.tenantId)).data.ownerUid == uid())
+        // (1b) Tự tạo phòng khám (dùng thử / mã tự do): trở thành chủ phòng khám mới
+        || (signedIn() && uid() == memberUid
+            && request.resource.data.keys().hasOnly(["tenantId", "role", "active", "email", "createdAt"])
+            && request.resource.data.role == "admin"
+            && request.resource.data.active == true
+            && request.resource.data.createdAt == request.time
+            && !exists(tenantPath(request.resource.data.tenantId))
             && getAfter(tenantPath(request.resource.data.tenantId)).data.ownerUid == uid())
         // (2) Quản trị viên phòng khám thêm tài khoản (tăng bộ đếm trong cùng lô ghi)
         || (isClinicAdmin(request.resource.data.tenantId)
@@ -100,8 +165,20 @@ service cloud.firestore {
     // ---------- Phòng khám ----------
     match /tenants/{tid} {
       allow read: if isVendor() || isMember(tid);
-      allow create, delete: if isVendor();
+      allow create: if isVendor() || selfTenantOk(tid);
+      allow delete: if isVendor();
       allow update: if isVendor()
+        // Đổi tên phòng khám
+        || (isClinicAdmin(tid) && notSuspended(tid)
+            && onlyChanges(["name"]) && validName(request.resource.data.name))
+        // Nhập mã kích hoạt để gia hạn / nâng gói (cộng dồn từ ngày hết hạn hiện tại)
+        || (isClinicAdmin(tid) && notSuspended(tid)
+            && onlyChanges(["plan", "maxUsers", "expiresAt", "trial", "licenseKey", "renewedAt"])
+            && request.resource.data.trial == false
+            && request.resource.data.renewedAt == request.time
+            && request.resource.data.licenseKey is string
+            && codeOk(request.resource.data, request.resource.data.licenseKey,
+                 resource.data.expiresAt > request.time ? resource.data.expiresAt : request.time, tid))
         // Kích hoạt: gán chủ phòng khám lần đầu
         || (signedIn()
             && resource.data.ownerUid == null
@@ -160,7 +237,7 @@ service cloud.firestore {
     // ---------- Dữ liệu cũ (bản 1 phòng khám, trước khi chuyển sang multi-tenant) ----------
     // Chỉ nhà cung cấp đọc được để chuyển sang tenant mới. Phòng khám không truy cập trực tiếp nữa.
     match /{col}/{id} {
-      allow read: if isVendor() && !(col in ['admins', 'licenses', 'members', 'tenants']);
+      allow read: if isVendor() && !(col in ['admins', 'licenses', 'members', 'tenants', 'trials']);
     }
   }
 }

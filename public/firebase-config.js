@@ -17,3 +17,18 @@ window.FIREBASE_CONFIG = {
 
 // Tên phần mềm hiển thị ở màn hình đăng nhập (tên từng phòng khám lấy trong Cài đặt của phòng khám đó)
 window.APP_BRAND = "Phần mềm Nha Khoa";
+
+// Thông tin liên hệ để khách nhận mã kích hoạt (hiện ở trang /nhan-ma.html). Để trống mục nào thì mục đó không hiện.
+window.APP_CONTACT = {
+  email: "nktienmanh@gmail.com",
+  zalo: "",      // số Zalo, VD "0912345678"
+  phone: "",     // số điện thoại gọi
+  facebook: "",  // link trang Facebook / Messenger
+  bank: ""       // thông tin chuyển khoản (tuỳ chọn), VD "Vietcombank 0123456789 - NGUYEN VAN A"
+};
+// Bảng giá hiển thị ở trang nhận mã (sửa tuỳ ý)
+window.APP_PRICING = [
+  { plan: "Cơ bản", users: 5, price: "Liên hệ" },
+  { plan: "Chuyên nghiệp", users: 15, price: "Liên hệ" },
+  { plan: "Chuỗi phòng khám", users: 50, price: "Liên hệ" }
+];

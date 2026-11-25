@@ -73,7 +73,7 @@
     const daysLeft = exp ? Math.ceil((exp.getTime() - Date.now()) / 86400000) : -1;
     App.license = {
       tenantId, name: t.name, plan: t.plan || '', status: t.status, expiresAt: exp, daysLeft,
-      maxUsers: t.maxUsers || 0, userCount: t.userCount || 0,
+      maxUsers: t.maxUsers || 0, userCount: t.userCount || 0, trial: t.trial === true,
       suspended: t.status === 'suspended', expired: daysLeft <= 0,
       readonly: t.status !== 'active' || daysLeft <= 0
     };
@@ -84,7 +84,7 @@
     const L = App.license;
     if (!L) return 'Bản quyền không hợp lệ';
     if (L.suspended) return 'Phòng khám đang bị tạm khoá bản quyền. Vui lòng liên hệ nhà cung cấp phần mềm.';
-    return `Bản quyền đã hết hạn ngày ${L.expiresAt ? L.expiresAt.toLocaleDateString('vi-VN') : ''} — chỉ được xem dữ liệu. Vui lòng liên hệ nhà cung cấp để gia hạn.`;
+    return `${L.trial ? 'Thời gian dùng thử' : 'Bản quyền'} đã hết hạn ngày ${L.expiresAt ? L.expiresAt.toLocaleDateString('vi-VN') : ''} — chỉ được xem dữ liệu. Nhập mã kích hoạt để tiếp tục sử dụng.`;
   }
   const assertWritable = () => { if (App.license?.readonly) throw fail(readonlyMsg(), 403, 'license'); };
 
@@ -138,35 +138,127 @@
     return { ...p, id: user.uid };
   }
 
-  /* Kích hoạt mã bản quyền: tạo (hoặc dùng) tài khoản email, gắn làm chủ phòng khám */
-  async function activate({ name, email, password, key }) {
-    key = String(key || '').trim().toUpperCase();
-    email = String(email || '').trim().toLowerCase();
-    if (!key) throw fail('Vui lòng nhập mã bản quyền');
+  const TRIAL_DAYS = 7, TRIAL_PLAN = 'Cơ bản', TRIAL_MAX_USERS = 5;
+  const DAY = 86400000, TS = d => firebase.firestore.Timestamp.fromDate(d);
+  const normKey = k => String(k || '').trim().toUpperCase();
+
+  /* Tạo hoặc đăng nhập tài khoản email; trả về user chưa thuộc phòng khám nào */
+  async function freshAccount(email, password, name) {
     let cred;
     try { cred = await auth.createUserWithEmailAndPassword(email, password); }
     catch (e) {
       if (!String(e.code).includes('email-already-in-use')) throw e;
-      cred = await auth.signInWithEmailAndPassword(email, password);
+      try { cred = await auth.signInWithEmailAndPassword(email, password); }
+      catch { throw fail('Email này đã có tài khoản. Hãy nhập đúng mật khẩu của email này (hoặc đăng nhập bình thường).'); }
     }
-    const uid = cred.user.uid;
+    if (name) await cred.user.updateProfile({ displayName: name }).catch(() => { });
+    if ((await fs.collection('members').doc(cred.user.uid).get()).exists) {
+      await auth.signOut();
+      throw fail('Email này đã thuộc một phòng khám. Hãy đăng nhập bình thường.');
+    }
+    return cred.user;
+  }
+
+  /* Ghi một lô: tạo phòng khám mới do chính người dùng lập (dùng thử hoặc mã tự do) */
+  async function createOwnClinic(user, email, tenantData, extra) {
+    const tRef = fs.collection('tenants').doc();
+    const b = fs.batch();
+    b.set(tRef, { ...tenantData, userCount: 1, status: 'active', ownerUid: user.uid, ownerEmail: email, createdAt: serverTs() });
+    b.set(fs.collection('members').doc(user.uid), { tenantId: tRef.id, role: 'admin', active: true, email, createdAt: serverTs() });
+    extra(b, tRef.id);
+    await b.commit();
+  }
+
+  async function finishSignup(user, name) {
+    profile = await ensureProfile(user);
+    if (name && profile.name !== name) { await C('users').doc(user.uid).update({ name }); profile.name = name; }
+    return { token: 'firebase', user: profile };
+  }
+
+  /* Đăng ký dùng thử miễn phí 7 ngày — gói Cơ bản, mỗi email 1 lần */
+  async function startTrial({ clinic, name, email, password }) {
+    email = String(email || '').trim().toLowerCase();
+    clinic = String(clinic || '').trim();
+    if (!clinic) throw fail('Vui lòng nhập tên phòng khám');
+    const user = await freshAccount(email, password, name);
     try {
-      if (name) await cred.user.updateProfile({ displayName: name }).catch(() => { });
-      if ((await fs.collection('members').doc(uid).get()).exists) throw fail('Email này đã thuộc một phòng khám. Hãy đăng nhập bình thường.');
+      if ((await fs.collection('trials').doc(email).get()).exists)
+        throw fail('Email này đã dùng thử trước đây. Vui lòng nhập mã kích hoạt để sử dụng.', 403, 'license');
+      await createOwnClinic(user, email, {
+        name: clinic, plan: TRIAL_PLAN, maxUsers: TRIAL_MAX_USERS, trial: true, licenseKey: null,
+        expiresAt: TS(new Date(Date.now() + TRIAL_DAYS * DAY))
+      }, (b, tid) => b.set(fs.collection('trials').doc(email), { uid: user.uid, tenantId: tid, createdAt: serverTs() }));
+      return await finishSignup(user, name);
+    } catch (e) {
+      await auth.signOut();
+      if (String(e.code).includes('permission-denied')) throw fail('Không đăng ký dùng thử được: email này đã dùng thử hoặc đã có phòng khám.');
+      throw e;
+    }
+  }
+
+  /* Kích hoạt bằng mã: mã gắn sẵn phòng khám (bản cũ) hoặc mã tự do (tự đặt tên phòng khám) */
+  async function activate({ clinic, name, email, password, key }) {
+    key = normKey(key);
+    email = String(email || '').trim().toLowerCase();
+    clinic = String(clinic || '').trim();
+    if (!key) throw fail('Vui lòng nhập mã kích hoạt');
+    const user = await freshAccount(email, password, name);
+    const uid = user.uid;
+    try {
       const lic = await fs.collection('licenses').doc(key).get();
-      if (!lic.exists) throw fail('Mã bản quyền không tồn tại');
+      if (!lic.exists) throw fail('Mã kích hoạt không tồn tại');
       const L = lic.data();
-      if (L.activatedBy) throw fail('Mã bản quyền này đã được kích hoạt');
-      const b = fs.batch();
-      b.set(fs.collection('members').doc(uid), { tenantId: L.tenantId, role: 'admin', active: true, email, licenseKey: key, createdAt: serverTs() });
-      b.update(fs.collection('licenses').doc(key), { activatedBy: uid, activatedAt: serverTs() });
-      b.update(fs.collection('tenants').doc(L.tenantId), { ownerUid: uid, userCount: inc(1) });
-      try { await b.commit(); }
-      catch (e) { if (String(e.code).includes('permission-denied')) throw fail('Không kích hoạt được: mã không hợp lệ hoặc phòng khám đã có chủ.'); throw e; }
-      profile = await ensureProfile(cred.user);
-      if (name && profile.name !== name) { await C('users').doc(uid).update({ name }); profile.name = name; }
-      return { token: 'firebase', user: profile };
+      if (L.activatedBy) throw fail('Mã kích hoạt này đã được sử dụng');
+      if (!L.tenantId && !clinic) throw fail('Vui lòng nhập tên phòng khám');
+      try {
+        if (L.tenantId) {
+          const b = fs.batch();
+          b.set(fs.collection('members').doc(uid), { tenantId: L.tenantId, role: 'admin', active: true, email, licenseKey: key, createdAt: serverTs() });
+          b.update(lic.ref, { activatedBy: uid, activatedAt: serverTs() });
+          b.update(fs.collection('tenants').doc(L.tenantId), { ownerUid: uid, userCount: inc(1) });
+          await b.commit();
+        } else {
+          await createOwnClinic(user, email, {
+            name: clinic, plan: L.plan, maxUsers: L.maxUsers, trial: false, licenseKey: key,
+            expiresAt: TS(new Date(Date.now() + L.days * DAY))
+          }, (b, tid) => b.update(lic.ref, { activatedBy: uid, activatedAt: serverTs(), tenantId: tid }));
+        }
+      } catch (e) { if (String(e.code).includes('permission-denied')) throw fail('Không kích hoạt được: mã không hợp lệ hoặc đã được dùng.'); throw e; }
+      const r = await finishSignup(user, name);
+      if (L.tenantId && clinic) await renameClinic(clinic).catch(() => { });
+      return r;
     } catch (e) { await auth.signOut(); throw e; }
+  }
+
+  /* Phòng khám đang dùng (dùng thử / sắp hoặc đã hết hạn) nhập mã — cộng dồn từ ngày hết hạn hiện tại */
+  async function redeem({ key }) {
+    if (!isAdmin()) throw fail('Chỉ quản trị viên phòng khám được nhập mã kích hoạt', 403);
+    key = normKey(key);
+    if (!key) throw fail('Vui lòng nhập mã kích hoạt');
+    const lic = await fs.collection('licenses').doc(key).get();
+    if (!lic.exists) throw fail('Mã kích hoạt không tồn tại');
+    const L = lic.data();
+    if (L.activatedBy) throw fail('Mã kích hoạt này đã được sử dụng');
+    if (L.tenantId || !L.days) throw fail('Mã này dành riêng cho một phòng khám khác, không dùng để gia hạn được');
+    const t = (await T().get()).data();
+    const base = Math.max(Date.now(), toDate(t.expiresAt)?.getTime() || 0);
+    const exp = new Date(base + L.days * DAY);
+    const b = fs.batch();
+    b.update(T(), { plan: L.plan, maxUsers: L.maxUsers, expiresAt: TS(exp), trial: false, licenseKey: key, renewedAt: serverTs() });
+    b.update(lic.ref, { activatedBy: auth.currentUser.uid, activatedAt: serverTs(), tenantId });
+    try { await b.commit(); }
+    catch (e) { if (String(e.code).includes('permission-denied')) throw fail('Không áp dụng được mã này. Vui lòng liên hệ nhà cung cấp.'); throw e; }
+    setLicense((await T().get()).data());
+    addLog('update', 'license', null, `Nhập mã kích hoạt gói ${L.plan}, hạn đến ${exp.toLocaleDateString('vi-VN')}`);
+    return App.license;
+  }
+
+  /* Đổi tên phòng khám (tên nhà cung cấp nhìn thấy + tên trong Cài đặt) */
+  async function renameClinic(name) {
+    name = String(name || '').trim();
+    if (!name || !tenantId || name === App.license?.name) return;
+    await T().update({ name });
+    if (App.license) App.license.name = name;
   }
 
   function addLog(action, collection, item, summary) {
@@ -286,6 +378,7 @@
       return { token: 'firebase', user: profile };
     }
     if (col === 'activate' && method === 'POST') return activate(body);
+    if (col === 'trial' && method === 'POST') return startTrial(body);
     if (!auth.currentUser) throw fail('Phiên đăng nhập đã hết hạn', 401);
     if (col === 'logout') { stopSync(); profile = null; tenantId = null; await auth.signOut(); return { ok: true }; }
     if (col === 'me') { profile = await ensureProfile(auth.currentUser); return profile; }
@@ -298,6 +391,7 @@
       return { ok: true };
     }
     if (col === 'db') return App.loadAll();
+    if (col === 'redeem' && method === 'POST') return redeem(body);
     if (col === 'logs') {
       const pid = qs.get('patientId'); const limit = Math.min(Number(qs.get('limit')) || 300, 2000);
       const snap = pid ? await C('logs').where('patientId', '==', pid).get() : await C('logs').orderBy('at', 'desc').limit(limit).get();
@@ -310,6 +404,7 @@
     if (col === 'settings' && method === 'PUT') {
       if (!isAdmin()) throw fail('Chỉ quản trị viên được sửa cài đặt', 403);
       await C('meta').doc('settings').set(clean(body), { merge: true });
+      if (body.clinicName) await renameClinic(body.clinicName).catch(e => console.warn('Không đổi được tên phòng khám', e));
       addLog('update', 'settings', null, 'Cập nhật cài đặt phòng khám');
       return { ...App.S.settings, ...body };
     }

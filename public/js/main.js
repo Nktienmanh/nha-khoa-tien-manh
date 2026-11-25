@@ -37,9 +37,11 @@
         <div class="field"><label>${App.fb ? 'Email' : 'Tên đăng nhập'}</label><input name="username" ${App.fb ? 'type="email"' : ''} required autocomplete="username" autofocus></div>
         <div class="field"><label>Mật khẩu</label><input name="password" type="password" required autocomplete="current-password"></div>
         <button class="btn primary">Đăng nhập</button>
-        ${App.fb ? '<div class="login-alt"><a href="#" id="go-activate">🔑 Chủ phòng khám mới? Kích hoạt bản quyền</a></div>' : ''}
+        ${App.fb ? `<div class="login-alt"><a href="#" id="go-trial" class="btn">🎁 Đăng ký dùng thử miễn phí ${TRIAL_DAYS} ngày</a></div>
+          <div class="login-alt"><a href="#" id="go-activate">🔑 Tôi có mã kích hoạt</a> · <a href="/nhan-ma.html" target="_blank">Nhận mã kích hoạt</a></div>` : ''}
       </form></div>`;
     document.getElementById('go-activate')?.addEventListener('click', e => { e.preventDefault(); renderActivate(); });
+    document.getElementById('go-trial')?.addEventListener('click', e => { e.preventDefault(); renderTrial(); });
     const form = document.getElementById('login-form');
     form.onsubmit = async e => {
       e.preventDefault();
@@ -52,34 +54,67 @@
     };
   }
 
-  /* Kích hoạt bản quyền (chỉ chế độ Firebase) */
-  function renderActivate() {
+  const TRIAL_DAYS = 7;
+  const CONTACT_URL = '/nhan-ma.html';
+
+  /* Form đăng ký chung cho "Dùng thử" và "Kích hoạt bằng mã" (chỉ chế độ Firebase) */
+  function signupForm({ title, sub, withKey, submit, busy, api, okMsg, note }) {
     document.getElementById('app').innerHTML = `
       <div class="login-page"><form class="login-box" id="act-form">
-        <div class="logo"><img src="/img/logo.svg" alt=""><h2>Kích hoạt bản quyền</h2><div class="muted">${App.esc(BRAND)}</div></div>
+        <div class="logo"><img src="/img/logo.svg" alt=""><h2>${title}</h2><div class="muted">${sub}</div></div>
         <div class="login-err" id="login-err"></div>
-        <div class="field"><label>Mã bản quyền</label><input name="key" required placeholder="NK-XXXX-XXXX-XXXX-XXXX" autocomplete="off" style="text-transform:uppercase" autofocus></div>
+        ${withKey ? '<div class="field"><label>Mã kích hoạt</label><input name="key" required placeholder="NK-XXXX-XXXX-XXXX-XXXX" autocomplete="off" style="text-transform:uppercase" autofocus></div>' : ''}
+        <div class="field"><label>Tên phòng khám</label><input name="clinic" ${withKey ? '' : 'required autofocus'} placeholder="VD: Nha Khoa Ánh Dương"></div>
         <div class="field"><label>Họ tên chủ phòng khám</label><input name="name" required></div>
         <div class="field"><label>Email đăng nhập</label><input name="email" type="email" required autocomplete="username"></div>
         <div class="field"><label>Mật khẩu (tối thiểu 6 ký tự)</label><input name="password" type="password" required minlength="6" autocomplete="new-password"></div>
-        <button class="btn primary">Kích hoạt</button>
+        <button class="btn primary">${submit}</button>
         <div class="login-alt"><a href="#" id="go-login">← Quay lại đăng nhập</a></div>
-        <div class="small muted" style="margin-top:8px">Mã bản quyền do nhà cung cấp phần mềm gửi. Mỗi mã chỉ kích hoạt được một lần; tài khoản này sẽ là quản trị viên của phòng khám.</div>
+        <div class="small muted" style="margin-top:8px">${note}</div>
       </form></div>`;
     document.getElementById('go-login').onclick = e => { e.preventDefault(); renderLogin(); };
+    document.getElementById('go-other')?.addEventListener('click', e => { e.preventDefault(); withKey ? renderTrial() : renderActivate(); });
     const form = document.getElementById('act-form');
     form.onsubmit = async e => {
       e.preventDefault();
       const fd = new FormData(form), btn = form.querySelector('button');
-      btn.disabled = true; btn.textContent = 'Đang kích hoạt...';
+      btn.disabled = true; btn.textContent = busy;
       try {
-        const r = await App.api('POST', 'activate', Object.fromEntries(fd));
+        const r = await App.api('POST', api, Object.fromEntries(fd));
         App.token = r.token; App.user = r.user;
-        App.toast('Kích hoạt thành công!', 'success');
+        App.toast(okMsg, 'success');
         await start();
-      } catch (err) { document.getElementById('login-err').textContent = err.message; btn.disabled = false; btn.textContent = 'Kích hoạt'; }
+      } catch (err) { document.getElementById('login-err').textContent = err.message; btn.disabled = false; btn.textContent = submit; }
     };
   }
+  function renderTrial() {
+    signupForm({
+      title: `Dùng thử miễn phí ${TRIAL_DAYS} ngày`, sub: App.esc(BRAND) + ' · gói Cơ bản (tối đa 5 tài khoản)',
+      submit: 'Bắt đầu dùng thử', busy: 'Đang tạo phòng khám...', api: 'trial', okMsg: `Chào mừng! Bạn có ${TRIAL_DAYS} ngày dùng thử miễn phí.`,
+      note: `Mỗi email chỉ được dùng thử 1 lần. Hết hạn dùng thử, dữ liệu vẫn được giữ nguyên — nhập mã kích hoạt để tiếp tục. <a href="${CONTACT_URL}" target="_blank">Xem cách nhận mã</a> · <a href="#" id="go-other">Tôi đã có mã</a>`
+    });
+  }
+  function renderActivate() {
+    signupForm({
+      title: 'Kích hoạt bằng mã', sub: App.esc(BRAND), withKey: true,
+      submit: 'Kích hoạt', busy: 'Đang kích hoạt...', api: 'activate', okMsg: 'Kích hoạt thành công!',
+      note: `Mỗi mã chỉ dùng được 1 lần; tài khoản này sẽ là quản trị viên của phòng khám. Đang dùng thử? Hãy đăng nhập rồi bấm "Nhập mã kích hoạt" để giữ nguyên dữ liệu. <a href="${CONTACT_URL}" target="_blank">Nhận mã kích hoạt</a> · <a href="#" id="go-other">Dùng thử miễn phí</a>`
+    });
+  }
+
+  /* Phòng khám đang dùng nhập mã để gia hạn / chuyển từ dùng thử sang bản chính thức */
+  App.openRedeem = function () {
+    App.formModal({
+      title: 'Nhập mã kích hoạt', size: 'sm', submitText: 'Kích hoạt',
+      fields: [{ name: 'key', label: 'Mã kích hoạt', required: true, full: true, placeholder: 'NK-XXXX-XXXX-XXXX-XXXX' }],
+      extraHtml: `<p class="small muted" style="margin-top:8px">Thời hạn của mã được cộng thêm vào hạn hiện tại; dữ liệu phòng khám giữ nguyên. Chưa có mã? <a href="${CONTACT_URL}" target="_blank">Xem cách nhận mã</a></p>`,
+      onSubmit: async v => {
+        const L = await App.api('POST', 'redeem', v);
+        App.toast(`Đã kích hoạt gói ${L.plan}, dùng đến ${App.fmtDate(App.isoDate(L.expiresAt))}`, 'success');
+        const foot = document.querySelector('.side-foot'); if (foot) foot.textContent = `Gói ${L.plan} · hạn ${App.fmtDate(App.isoDate(L.expiresAt))}`;
+      }
+    });
+  };
 
   /* Thanh thông báo bản quyền */
   App.renderLicenseBanner = function () {
@@ -87,11 +122,18 @@
     if (!el) return;
     if (!L) { el.innerHTML = ''; return; }
     const d = L.expiresAt ? App.fmtDate(App.isoDate(L.expiresAt)) : '';
+    const isAdm = App.user?.role === 'admin';
+    const acts = isAdm
+      ? ` <span class="lb-acts"><button class="btn sm primary" data-redeem>Nhập mã kích hoạt</button><a class="btn sm" href="${CONTACT_URL}" target="_blank">Nhận mã</a></span>`
+      : ' Vui lòng báo quản trị viên phòng khám.';
+    const what = L.trial ? 'Thời gian dùng thử' : 'Bản quyền';
     let html = '';
     if (L.suspended) html = '<div class="license-banner err">⛔ Bản quyền đang bị tạm khoá. Vui lòng liên hệ nhà cung cấp phần mềm.</div>';
-    else if (L.expired) html = `<div class="license-banner err">⛔ Bản quyền đã hết hạn ngày ${d} — phần mềm chỉ cho xem dữ liệu. Liên hệ nhà cung cấp để gia hạn.</div>`;
-    else if (L.daysLeft <= 15) html = `<div class="license-banner warn">⚠️ Bản quyền còn ${L.daysLeft} ngày (hết hạn ${d}). Hãy gia hạn để không bị gián đoạn.</div>`;
+    else if (L.expired) html = `<div class="license-banner err">⛔ ${what} đã hết hạn ngày ${d} — phần mềm chỉ cho xem dữ liệu, dữ liệu vẫn được giữ nguyên.${acts}</div>`;
+    else if (L.trial) html = `<div class="license-banner warn">🎁 Đang dùng thử miễn phí — còn ${L.daysLeft} ngày (đến ${d}).${acts}</div>`;
+    else if (L.daysLeft <= 15) html = `<div class="license-banner warn">⚠️ Bản quyền còn ${L.daysLeft} ngày (hết hạn ${d}). Hãy gia hạn để không bị gián đoạn.${acts}</div>`;
     el.innerHTML = html;
+    el.querySelector('[data-redeem]')?.addEventListener('click', App.openRedeem);
   };
 
   function navHtml() {
@@ -106,7 +148,7 @@
     document.getElementById('app').innerHTML = `
       <div class="layout">
         <aside class="sidebar" id="sidebar">
-          <div class="brand"><img src="/img/logo.svg" alt=""><div>${App.esc(App.S.settings.clinicName || 'Nha Khoa Tiến Mạnh')}<small>Quản lý phòng khám</small></div></div>
+          <div class="brand"><img src="/img/logo.svg" alt=""><div>${App.esc(App.S.settings.clinicName || App.license?.name || BRAND)}<small>Quản lý phòng khám</small></div></div>
           <nav id="nav">${navHtml()}</nav>
           <div class="side-foot">${App.license ? `Gói ${App.esc(App.license.plan)} · hạn ${App.fmtDate(App.isoDate(App.license.expiresAt))}` : (App.fb ? 'Dữ liệu lưu trên Firebase' : 'Dữ liệu lưu tại máy chủ nội bộ')}</div>
         </aside>

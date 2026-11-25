@@ -61,3 +61,13 @@ Theo dõi mức dùng: Firebase Console › **Usage and billing**. **Không** n�
 - Giữ repo GitHub ở chế độ **Private**: khách dùng phần mềm qua địa chỉ web của bạn, không cần mã nguồn.
 - Chế độ máy chủ nội bộ (`server.js`) **không** có kiểm tra bản quyền. Chỉ dùng cho nội bộ, đừng phát hành.
 - Firebase Authentication không xoá được tài khoản từ trình duyệt. Tài khoản nhân viên bị xoá trong phần mềm sẽ mất quyền truy cập, nhưng email vẫn còn trong mục Authentication.
+
+## Dùng thử 7 ngày & mã kích hoạt tự do
+
+- **Dùng thử:** ở màn hình đăng nhập khách bấm **Đăng ký dùng thử miễn phí 7 ngày**, tự nhập tên phòng khám, họ tên, email, mật khẩu. Được gói **Cơ bản** (tối đa 5 tài khoản). Mỗi email chỉ dùng thử **1 lần** (lưu ở `trials/{email}`; muốn cho dùng thử lại thì xoá tài liệu đó).
+- **Hết hạn:** phần mềm chỉ cho xem, dữ liệu giữ nguyên. Thanh thông báo có nút **Nhập mã kích hoạt** và **Nhận mã**.
+- **Trang nhận mã:** https://nha-khoa-tien-manh.web.app/nhan-ma.html — sửa số Zalo / điện thoại / Facebook / chuyển khoản / bảng giá trong `public/firebase-config.js` (`APP_CONTACT`, `APP_PRICING`) rồi deploy lại.
+- **Cấp mã:** trang quản trị → **+ Cấp bản quyền mới** → chọn gói, thời hạn, số lượng mã. Mã không gắn sẵn phòng khám:
+  - Khách mới: bấm **Tôi có mã kích hoạt**, tự đặt tên phòng khám.
+  - Khách đang dùng thử / hết hạn: đăng nhập → **Nhập mã kích hoạt**; thời hạn được cộng dồn từ ngày hết hạn hiện tại.
+- **Đổi tên phòng khám:** chủ phòng khám vào **Cài đặt → Tên phòng khám**; tên mới hiện cả trên trang quản trị.
