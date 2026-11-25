@@ -267,3 +267,9 @@ table.tbl { width: 100%; border-collapse: collapse; background: #fff; }
   .user-menu .uname { display: none; }
 }
 @media (max-width: 520px) { .g4 { grid-template-columns: 1fr; } .topbar .search { display: none; } }
+
+/* ---------- Bản quyền ---------- */
+.license-banner { padding: 10px 18px; font-weight: 600; font-size: 13.5px; }
+.license-banner.warn { background: #fff7e6; color: #92400e; border-bottom: 1px solid #fcd9a0; }
+.license-banner.err { background: #fdecec; color: #991b1b; border-bottom: 1px solid #f5b5b5; }
+.login-alt { text-align: center; margin-top: 12px; font-size: 13.5px; }

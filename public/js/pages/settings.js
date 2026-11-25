@@ -92,7 +92,7 @@
 
       if (tab === 'users') {
         if (!App.isAdmin()) return adminOnly();
-        sb.innerHTML = '<div class="card"><div class="card-head"><h3>Tài khoản người dùng</h3><div class="spacer"></div><button class="btn primary" id="uadd">+ Thêm tài khoản</button></div><div id="t"></div></div>';
+        sb.innerHTML = '<div class="card"><div class="card-head"><h3>Tài khoản người dùng</h3>' + (App.license ? `<span class="muted small" style="margin-left:8px">Đã dùng ${App.license.userCount}/${App.license.maxUsers} tài khoản (gói ${App.esc(App.license.plan)})</span>` : '') + '<div class="spacer"></div><button class="btn primary" id="uadd">+ Thêm tài khoản</button></div><div id="t"></div></div>';
         const form = (x = {}) => App.formModal({
           title: x.id ? 'Sửa tài khoản' : 'Thêm tài khoản', data: { role: 'staff', active: true, ...x },
           fields: [

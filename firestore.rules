@@ -1,43 +1,166 @@
 rules_version = '2';
-// Quy tắc bảo mật Cloud Firestore - Nha Khoa Tiến Mạnh
-// Chỉ tài khoản đã được cấp quyền (có hồ sơ trong collection users, không bị khóa) mới đọc/ghi được dữ liệu.
+// =====================================================================
+//  Quy tắc bảo mật Cloud Firestore — NHIỀU PHÒNG KHÁM + BẢN QUYỀN
+//
+//  admins/{uid}              Người phát hành bản quyền bổ sung (nktienmanh@gmail.com luôn có quyền)
+//  licenses/{key}            Mã bản quyền
+//  tenants/{tid}             Phòng khám: gói, hạn dùng, số tài khoản
+//  members/{uid}             Tài khoản thuộc phòng khám nào, quyền admin/staff
+//  tenants/{tid}/<col>/{id}  Dữ liệu nghiệp vụ riêng của phòng khám
+//
+//  - Mỗi phòng khám chỉ thấy dữ liệu của mình.
+//  - Hết hạn: chỉ xem. Tạm khoá: không xem được.
+//  - Nhà cung cấp KHÔNG đọc được dữ liệu bệnh nhân (chỉ được ghi khi chuyển dữ liệu cũ).
+// =====================================================================
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
-    function userDoc() { return /databases/$(database)/documents/users/$(request.auth.uid); }
-    function isMember() { return signedIn() && exists(userDoc()) && get(userDoc()).data.active != false; }
-    function isAdmin() { return isMember() && get(userDoc()).data.role == 'admin'; }
-    function clinicNotSetUp() { return !exists(/databases/$(database)/documents/meta/setup); }
+    function uid() { return request.auth.uid; }
+    function memberPath(u) { return /databases/$(database)/documents/members/$(u); }
+    function tenantPath(t) { return /databases/$(database)/documents/tenants/$(t); }
+    function licensePath(k) { return /databases/$(database)/documents/licenses/$(k); }
 
-    // Tài khoản người dùng: chỉ quản trị viên quản lý.
-    // Ngoại lệ duy nhất: người đăng nhập ĐẦU TIÊN khi phòng khám chưa khởi tạo được tự tạo hồ sơ quản trị viên.
-    match /users/{uid} {
-      allow read: if isMember() || (signedIn() && request.auth.uid == uid);
-      allow create: if isAdmin() || (signedIn() && request.auth.uid == uid && clinicNotSetUp());
-      allow update: if isAdmin()
-        || (isMember() && request.auth.uid == uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword']));
-      allow delete: if isAdmin();
+    // Người phát hành bản quyền: Gmail chủ (đăng nhập Google, email đã xác minh)
+    // hoặc tài khoản được thêm vào collection admins (cấp quyền phát hành cho người khác sau này)
+    function isVendor() {
+      return signedIn() && (
+        (request.auth.token.email == 'nktienmanh@gmail.com' && request.auth.token.email_verified == true)
+        || exists(/databases/$(database)/documents/admins/$(uid())));
+    }
+    function me() { return get(memberPath(uid())).data; }
+    function isMember(tid) {
+      return signedIn() && exists(memberPath(uid())) && me().tenantId == tid && me().active != false;
+    }
+    function isClinicAdmin(tid) { return isMember(tid) && me().role == 'admin'; }
+
+    function tenant(tid) { return get(tenantPath(tid)).data; }
+    function notSuspended(tid) { return tenant(tid).status != 'suspended'; }
+    function licenseActive(tid) { return tenant(tid).status == 'active' && tenant(tid).expiresAt > request.time; }
+    function onlyChanges(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+
+    // ---------- Nhà cung cấp ----------
+    match /admins/{adminUid} {
+      allow read: if signedIn() && uid() == adminUid;
+      allow write: if false;
     }
 
-    match /meta/{docId} {
-      allow read: if signedIn();
-      allow create, update: if isAdmin() || (docId == 'counters' && isMember());
-      allow delete: if false;
+    // ---------- Mã bản quyền ----------
+    match /licenses/{key} {
+      allow get: if signedIn();              // tra đúng mã mình nhập, không liệt kê được
+      allow list, create, delete: if isVendor();
+      allow update: if isVendor()
+        || (signedIn()
+            && resource.data.activatedBy == null
+            && onlyChanges(['activatedBy', 'activatedAt'])
+            && request.resource.data.activatedBy == uid()
+            && request.resource.data.activatedAt == request.time
+            && getAfter(memberPath(uid())).data.tenantId == resource.data.tenantId);
     }
 
-    match /branches/{id} {
-      allow read: if isMember();
-      allow write: if isAdmin();
+    // ---------- Thành viên ----------
+    match /members/{memberUid} {
+      allow read: if isVendor()
+        || (signedIn() && uid() == memberUid)
+        || (isMember(resource.data.tenantId));
+
+      allow create: if isVendor()
+        // (1) Chủ phòng khám kích hoạt mã bản quyền
+        || (signedIn() && uid() == memberUid
+            && request.resource.data.keys().hasOnly(['tenantId', 'role', 'active', 'email', 'licenseKey', 'createdAt'])
+            && request.resource.data.role == 'admin'
+            && request.resource.data.active == true
+            && request.resource.data.createdAt == request.time
+            && get(licensePath(request.resource.data.licenseKey)).data.activatedBy == null
+            && get(licensePath(request.resource.data.licenseKey)).data.tenantId == request.resource.data.tenantId
+            && getAfter(licensePath(request.resource.data.licenseKey)).data.activatedBy == uid()
+            && getAfter(tenantPath(request.resource.data.tenantId)).data.ownerUid == uid())
+        // (2) Quản trị viên phòng khám thêm tài khoản (tăng bộ đếm trong cùng lô ghi)
+        || (isClinicAdmin(request.resource.data.tenantId)
+            && licenseActive(request.resource.data.tenantId)
+            && request.resource.data.keys().hasOnly(['tenantId', 'role', 'active', 'email', 'addedBy', 'createdAt'])
+            && request.resource.data.role in ['admin', 'staff']
+            && request.resource.data.createdAt == request.time
+            && getAfter(tenantPath(request.resource.data.tenantId)).data.lastChanged == memberUid
+            && getAfter(tenantPath(request.resource.data.tenantId)).data.userCount
+               == tenant(request.resource.data.tenantId).userCount + 1);
+
+      allow update: if isVendor()
+        || (isClinicAdmin(resource.data.tenantId)
+            && licenseActive(resource.data.tenantId)
+            && memberUid != uid()
+            && onlyChanges(['role', 'active'])
+            && request.resource.data.role in ['admin', 'staff']);
+
+      allow delete: if isVendor()
+        || (isClinicAdmin(resource.data.tenantId)
+            && memberUid != uid()
+            && getAfter(tenantPath(resource.data.tenantId)).data.lastChanged == memberUid);
     }
 
-    match /logs/{id} {
-      allow read, create: if isMember();
-      allow update, delete: if false;
+    // ---------- Phòng khám ----------
+    match /tenants/{tid} {
+      allow read: if isVendor() || isMember(tid);
+      allow create, delete: if isVendor();
+      allow update: if isVendor()
+        // Kích hoạt: gán chủ phòng khám lần đầu
+        || (signedIn()
+            && resource.data.ownerUid == null
+            && onlyChanges(['ownerUid', 'userCount'])
+            && request.resource.data.ownerUid == uid()
+            && request.resource.data.userCount == resource.data.userCount + 1
+            && getAfter(memberPath(uid())).data.tenantId == tid
+            && getAfter(memberPath(uid())).data.role == 'admin')
+        // Thêm tài khoản: không vượt số tài khoản của gói
+        || (isClinicAdmin(tid) && licenseActive(tid)
+            && onlyChanges(['userCount', 'lastChanged'])
+            && request.resource.data.userCount == resource.data.userCount + 1
+            && request.resource.data.userCount <= resource.data.maxUsers
+            && !exists(memberPath(request.resource.data.lastChanged))
+            && getAfter(memberPath(request.resource.data.lastChanged)).data.tenantId == tid)
+        // Xoá tài khoản
+        || (isClinicAdmin(tid)
+            && onlyChanges(['userCount', 'lastChanged'])
+            && request.resource.data.userCount == resource.data.userCount - 1
+            && request.resource.data.lastChanged != uid()
+            && get(memberPath(request.resource.data.lastChanged)).data.tenantId == tid
+            && !existsAfter(memberPath(request.resource.data.lastChanged)));
+
+      // ----- Dữ liệu nghiệp vụ của phòng khám -----
+      match /users/{userId} {
+        allow read: if isMember(tid) && notSuspended(tid);
+        allow create, delete: if (isClinicAdmin(tid) && licenseActive(tid)) || isVendor();
+        allow update: if (isClinicAdmin(tid) && licenseActive(tid))
+          || (isMember(tid) && uid() == userId && onlyChanges(['mustChangePassword']));
+      }
+      match /branches/{id} {
+        allow read: if isMember(tid) && notSuspended(tid);
+        allow write: if isClinicAdmin(tid) && licenseActive(tid);
+        allow create: if isVendor();
+      }
+      match /meta/{docId} {
+        allow read: if isMember(tid) && notSuspended(tid);
+        allow create, update: if licenseActive(tid)
+          && (isClinicAdmin(tid) || (docId == 'counters' && isMember(tid)));
+        allow create: if isVendor();
+      }
+      match /logs/{id} {
+        allow read, create: if isMember(tid) && notSuspended(tid);
+        allow create: if isVendor();
+      }
+      match /{col}/{id} {
+        allow read: if isMember(tid) && notSuspended(tid)
+          && !(col in ['users', 'branches', 'meta', 'logs']);
+        allow write: if isMember(tid) && licenseActive(tid)
+          && !(col in ['users', 'branches', 'meta', 'logs']);
+        // Nhà cung cấp chỉ được TẠO (dùng khi chuyển dữ liệu cũ), không đọc được
+        allow create: if isVendor() && !(col in ['users', 'branches', 'meta', 'logs']);
+      }
     }
 
-    // Toàn bộ dữ liệu nghiệp vụ còn lại
+    // ---------- Dữ liệu cũ (bản 1 phòng khám, trước khi chuyển sang multi-tenant) ----------
+    // Chỉ nhà cung cấp đọc được để chuyển sang tenant mới. Phòng khám không truy cập trực tiếp nữa.
     match /{col}/{id} {
-      allow read, write: if isMember() && !(col in ['users', 'meta', 'branches', 'logs']);
+      allow read: if isVendor() && !(col in ['admins', 'licenses', 'members', 'tenants']);
     }
   }
 }

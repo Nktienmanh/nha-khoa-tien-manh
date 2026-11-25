@@ -14,3 +14,6 @@ window.FIREBASE_CONFIG = {
   messagingSenderId: "477475224528",
   appId: "1:477475224528:web:ea3ff81bba2cf0ac6ad7d5"
 };
+
+// Tên phần mềm hiển thị ở màn hình đăng nhập (tên từng phòng khám lấy trong Cài đặt của phòng khám đó)
+window.APP_BRAND = "Phần mềm Nha Khoa";

@@ -1,5 +1,6 @@
 /* Khung ứng dụng: đăng nhập, menu, điều hướng */
 (function () {
+  const BRAND = window.APP_BRAND || 'Phần mềm Nha Khoa';
   const NAV = [
     { r: 'dashboard', ico: '🏠', label: 'Trang chủ' },
     { r: 'patients', ico: '👤', label: 'Quản lý khách hàng' },
@@ -31,12 +32,14 @@
   function renderLogin() {
     document.getElementById('app').innerHTML = `
       <div class="login-page"><form class="login-box" id="login-form">
-        <div class="logo"><img src="/img/logo.svg" alt=""><h2>Nha Khoa Tiến Mạnh</h2><div class="muted">Hệ thống quản lý phòng khám</div></div>
+        <div class="logo"><img src="/img/logo.svg" alt=""><h2>${App.esc(BRAND)}</h2><div class="muted">Hệ thống quản lý phòng khám</div></div>
         <div class="login-err" id="login-err"></div>
         <div class="field"><label>${App.fb ? 'Email' : 'Tên đăng nhập'}</label><input name="username" ${App.fb ? 'type="email"' : ''} required autocomplete="username" autofocus></div>
         <div class="field"><label>Mật khẩu</label><input name="password" type="password" required autocomplete="current-password"></div>
         <button class="btn primary">Đăng nhập</button>
+        ${App.fb ? '<div class="login-alt"><a href="#" id="go-activate">🔑 Chủ phòng khám mới? Kích hoạt bản quyền</a></div>' : ''}
       </form></div>`;
+    document.getElementById('go-activate')?.addEventListener('click', e => { e.preventDefault(); renderActivate(); });
     const form = document.getElementById('login-form');
     form.onsubmit = async e => {
       e.preventDefault();
@@ -48,6 +51,48 @@
       } catch (err) { document.getElementById('login-err').textContent = err.message; }
     };
   }
+
+  /* Kích hoạt bản quyền (chỉ chế độ Firebase) */
+  function renderActivate() {
+    document.getElementById('app').innerHTML = `
+      <div class="login-page"><form class="login-box" id="act-form">
+        <div class="logo"><img src="/img/logo.svg" alt=""><h2>Kích hoạt bản quyền</h2><div class="muted">${App.esc(BRAND)}</div></div>
+        <div class="login-err" id="login-err"></div>
+        <div class="field"><label>Mã bản quyền</label><input name="key" required placeholder="NK-XXXX-XXXX-XXXX-XXXX" autocomplete="off" style="text-transform:uppercase" autofocus></div>
+        <div class="field"><label>Họ tên chủ phòng khám</label><input name="name" required></div>
+        <div class="field"><label>Email đăng nhập</label><input name="email" type="email" required autocomplete="username"></div>
+        <div class="field"><label>Mật khẩu (tối thiểu 6 ký tự)</label><input name="password" type="password" required minlength="6" autocomplete="new-password"></div>
+        <button class="btn primary">Kích hoạt</button>
+        <div class="login-alt"><a href="#" id="go-login">← Quay lại đăng nhập</a></div>
+        <div class="small muted" style="margin-top:8px">Mã bản quyền do nhà cung cấp phần mềm gửi. Mỗi mã chỉ kích hoạt được một lần; tài khoản này sẽ là quản trị viên của phòng khám.</div>
+      </form></div>`;
+    document.getElementById('go-login').onclick = e => { e.preventDefault(); renderLogin(); };
+    const form = document.getElementById('act-form');
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const fd = new FormData(form), btn = form.querySelector('button');
+      btn.disabled = true; btn.textContent = 'Đang kích hoạt...';
+      try {
+        const r = await App.api('POST', 'activate', Object.fromEntries(fd));
+        App.token = r.token; App.user = r.user;
+        App.toast('Kích hoạt thành công!', 'success');
+        await start();
+      } catch (err) { document.getElementById('login-err').textContent = err.message; btn.disabled = false; btn.textContent = 'Kích hoạt'; }
+    };
+  }
+
+  /* Thanh thông báo bản quyền */
+  App.renderLicenseBanner = function () {
+    const el = document.getElementById('license-banner'), L = App.license;
+    if (!el) return;
+    if (!L) { el.innerHTML = ''; return; }
+    const d = L.expiresAt ? App.fmtDate(App.isoDate(L.expiresAt)) : '';
+    let html = '';
+    if (L.suspended) html = '<div class="license-banner err">⛔ Bản quyền đang bị tạm khoá. Vui lòng liên hệ nhà cung cấp phần mềm.</div>';
+    else if (L.expired) html = `<div class="license-banner err">⛔ Bản quyền đã hết hạn ngày ${d} — phần mềm chỉ cho xem dữ liệu. Liên hệ nhà cung cấp để gia hạn.</div>`;
+    else if (L.daysLeft <= 15) html = `<div class="license-banner warn">⚠️ Bản quyền còn ${L.daysLeft} ngày (hết hạn ${d}). Hãy gia hạn để không bị gián đoạn.</div>`;
+    el.innerHTML = html;
+  };
 
   function navHtml() {
     const item = n => `<a class="nav-item" href="#/${n.r}" data-r="${n.r}">${n.ico ? `<span class="ico">${n.ico}</span>` : ''}<span>${n.label}</span></a>`;
@@ -63,7 +108,7 @@
         <aside class="sidebar" id="sidebar">
           <div class="brand"><img src="/img/logo.svg" alt=""><div>${App.esc(App.S.settings.clinicName || 'Nha Khoa Tiến Mạnh')}<small>Quản lý phòng khám</small></div></div>
           <nav id="nav">${navHtml()}</nav>
-          <div class="side-foot">${App.fb ? 'Dữ liệu lưu trên Firebase' : 'Dữ liệu lưu tại máy chủ nội bộ'}</div>
+          <div class="side-foot">${App.license ? `Gói ${App.esc(App.license.plan)} · hạn ${App.fmtDate(App.isoDate(App.license.expiresAt))}` : (App.fb ? 'Dữ liệu lưu trên Firebase' : 'Dữ liệu lưu tại máy chủ nội bộ')}</div>
         </aside>
         <div class="main">
           <header class="topbar">
@@ -74,6 +119,7 @@
             <button class="btn primary sm" id="quick-appt">+ Lịch hẹn</button>
             <div class="user-menu" id="user-menu"><div class="avatar">${App.initials(u.name)}</div><div class="uname"><b>${App.esc(u.name || u.username)}</b><div class="small muted">${u.role === 'admin' ? 'Quản trị viên' : 'Nhân viên'}</div></div></div>
           </header>
+          <div id="license-banner"></div>
           <main class="content" id="content"></main>
         </div>
       </div>`;
@@ -169,6 +215,7 @@
       await App.loadAll();
     } catch { return renderLogin(); }
     renderLayout();
+    App.renderLicenseBanner();
     App.render();
     if (App.user.mustChangePassword) changePassword(true);
   }
