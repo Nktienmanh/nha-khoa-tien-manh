@@ -113,6 +113,8 @@ table.tbl { width: 100%; border-collapse: collapse; background: #fff; }
 .badge.gray { background: #f3f4f6; color: #4b5563; }
 .text-red { color: var(--danger); }
 .text-green { color: var(--success); }
+.text-blue { color: #2563eb; }
+.pay-summary { background: var(--bg, #f6f8fa); border-radius: 8px; padding: 12px 14px; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .bold { font-weight: 600; }

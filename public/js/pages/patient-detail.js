@@ -34,8 +34,8 @@
               ${warn.length ? `<div class="text-red small mt">⚠ Tiền sử: ${App.esc(warn.join(', '))}</div>` : ''}
             </div>
             <div class="money-row">
-              <div><span>Tổng chi phí KH</span><b>${App.money(fin.planTotal)}</b></div>
-              <div><span>Đã điều trị</span><b>${App.money(fin.treated)}</b></div>
+              <div><span>Tổng kế hoạch</span><b>${App.money(fin.planTotal)}</b></div>
+              <div><span>Tổng chi phí</span><b>${App.money(fin.totalCost)}</b></div>
               <div><span>Đã thanh toán</span><b class="text-green">${App.money(fin.paid)}</b></div>
               <div><span>Còn nợ</span><b class="${fin.debt > 0 ? 'text-red' : ''}">${App.money(fin.debt)}</b></div>
             </div>
@@ -427,21 +427,46 @@
   /* ---------- Thanh toán ---------- */
   App.paymentForm = function (pid, x = {}) {
     const fin = App.patientFinance(pid);
+    // Nợ trước phiếu này (khi sửa phiếu thì bỏ ảnh hưởng của chính phiếu đó ra)
+    const effect = t => t.type === 'chi' ? (Number(t.amount) || 0) : (Number(t.charge) || 0) - (Number(t.amount) || 0);
+    const prevDebt = fin.debt - (x.id ? effect(x) : 0);
+    const box = (label, id, cls = '') => `<div><span>${label}</span><b id="${id}" class="${cls}"></b></div>`;
     App.formModal({
       title: x.id ? 'Sửa phiếu thanh toán' : 'Thanh toán', size: 'lg',
-      data: { amount: x.id ? x.amount : Math.max(0, fin.debt), type: 'thu', ...x },
-      extraHtml: `<div class="money-row mt"><div><span>Đã điều trị</span><b>${App.money(fin.treated)}</b></div><div><span>Đã thanh toán</span><b>${App.money(fin.paid)}</b></div><div><span>Còn nợ</span><b class="text-red">${App.money(fin.debt)}</b></div><div><span>Tổng kế hoạch còn lại</span><b>${App.money(fin.planTotal - fin.paid)}</b></div></div>`,
+      data: { amount: x.id ? x.amount : Math.max(0, fin.debt), charge: 0, type: 'thu', ...x },
+      extraHtml: `<div class="pay-summary mt">
+          <div class="money-row">${box('Nợ cũ', 'ps-prev')}${box('Chi phí lần này', 'ps-charge')}${box('Tổng phải trả', 'ps-total')}${box('Khách trả lần này', 'ps-paid', 'text-green')}${box('Còn nợ sau lần này', 'ps-after')}</div>
+          <div class="small muted mt">Tổng chi phí: ${App.money(fin.totalCost)} · Đã thanh toán: ${App.money(fin.paid)} · Tổng kế hoạch điều trị: ${App.money(fin.planTotal)} (số liệu trước khi lưu phiếu này)</div>
+        </div>`,
       fields: [
         { name: 'type', label: 'Loại', type: 'select', required: true, noEmpty: true, options: [{ value: 'thu', label: 'Khách thanh toán / đặt cọc' }, { value: 'chi', label: 'Hoàn tiền cho khách' }] },
         { name: 'date', label: 'Ngày', type: 'date', required: true, default: App.today },
-        { name: 'amount', label: 'Số tiền', type: 'money', required: true },
+        { name: 'charge', label: 'Chi phí phát sinh lần này', type: 'money', show: v => v.type === 'thu', hint: 'Tổng tiền dịch vụ lần này, nếu chưa ghi ở tiến trình điều trị. Để 0 nếu chỉ trả nợ cũ.' },
+        { name: 'amount', label: 'Khách trả lần này', type: 'money', required: true },
         { name: 'method', label: 'Phương thức', type: 'select', required: true, noEmpty: true, options: App.PAY_METHODS },
         { name: 'staffId', label: 'Nhân viên thu', type: 'select', options: () => App.staffOptions() },
         { name: 'branchId', label: 'Chi nhánh', type: 'select', options: () => App.S.branches.map(b => ({ value: b.id, label: b.name })), default: App.byId('patients', pid)?.branchId },
         { name: 'content', label: 'Nội dung', type: 'textarea', default: 'Thanh toán chi phí điều trị' }
       ],
+      onRender: form => {
+        const num = n => Number(String(form.querySelector(`[name="${n}"]`).value).replace(/\D/g, '')) || 0;
+        const set = (id, val, cls) => { const b = form.querySelector('#' + id); b.textContent = App.money(val); if (cls != null) b.className = cls; };
+        const update = () => {
+          const isThu = form.querySelector('[name="type"]').value === 'thu';
+          const charge = isThu ? num('charge') : 0, amount = num('amount');
+          const total = prevDebt + charge, after = isThu ? total - amount : prevDebt + amount;
+          form.querySelector('[data-field="amount"] label').firstChild.textContent = (isThu ? 'Khách trả lần này' : 'Số tiền hoàn') + ' ';
+          form.querySelector('#ps-paid').previousElementSibling.textContent = isThu ? 'Khách trả lần này' : 'Hoàn cho khách';
+          set('ps-prev', prevDebt, prevDebt > 0 ? 'text-red' : ''); set('ps-charge', charge); set('ps-total', total);
+          set('ps-paid', amount, isThu ? 'text-green' : 'text-red');
+          set('ps-after', after, after > 0 ? 'text-red' : after < 0 ? 'text-blue' : 'text-green');
+        };
+        form.addEventListener('input', update); form.addEventListener('change', update); update();
+      },
       onSubmit: async v => {
-        if (!(v.amount > 0)) { App.toast('Số tiền phải lớn hơn 0', 'error'); return false; }
+        if (v.type !== 'thu') v.charge = 0;
+        if (v.amount < 0 || v.charge < 0) { App.toast('Số tiền không hợp lệ', 'error'); return false; }
+        if (!(v.amount > 0) && !(v.charge > 0)) { App.toast('Nhập số tiền khách trả (hoặc chi phí phát sinh)', 'error'); return false; }
         const cat = App.S.txCategories.find(c => c.type === v.type && /điều trị/i.test(c.name)) || App.S.txCategories.find(c => c.type === v.type);
         const p = App.byId('patients', pid);
         const saved = await App.save('transactions', x.id, { ...v, patientId: pid, categoryId: x.categoryId || cat?.id, person: p.name, group: 'Khách hàng' });
@@ -458,8 +483,9 @@
       <p style="text-align:center">Số: ${App.esc(t.code)} &nbsp; Ngày: ${App.fmtDate(t.date)}</p>
       <p>${t.type === 'chi' ? 'Người nhận' : 'Người nộp'}: <b>${App.esc(t.person || p?.name || '')}</b> ${p ? `(${App.esc(p.code)})` : ''}</p>
       <p>Nội dung: ${App.esc(t.content || '')}</p>
+      ${Number(t.charge) > 0 ? `<p>Chi phí phát sinh lần này: <b>${App.money(t.charge)} VNĐ</b></p>` : ''}
       <p>Số tiền: <b>${App.money(t.amount)} VNĐ</b> &nbsp; Hình thức: ${App.esc(t.method || '')}</p>
-      ${fin ? `<p>Tổng điều trị: ${App.money(fin.treated)} · Đã thanh toán: ${App.money(fin.paid)} · Còn nợ: ${App.money(fin.debt)}</p>` : ''}
+      ${fin ? `<p>Tổng chi phí: ${App.money(fin.totalCost)} · Đã thanh toán: ${App.money(fin.paid)} · Còn nợ: ${App.money(fin.debt)}</p>` : ''}
       <div class="sign-row"><div>Người nộp<br><br><br></div><div>Người lập phiếu<br><br><br>${App.esc(App.nameOf('staff', t.staffId))}</div></div>`);
   };
   function tabPay(el, p) {
@@ -467,7 +493,7 @@
     const list = App.sortBy(App.S.transactions.filter(x => x.patientId === p.id), x => x.date + x.createdAt, true);
     el.innerHTML = `<div class="grid g4 mb">
         <div class="stat"><div class="label">Tổng kế hoạch</div><div class="value">${App.money(fin.planTotal)}</div></div>
-        <div class="stat blue"><div class="label">Đã điều trị</div><div class="value">${App.money(fin.treated)}</div></div>
+        <div class="stat blue"><div class="label">Tổng chi phí</div><div class="value">${App.money(fin.totalCost)}</div></div>
         <div class="stat"><div class="label">Đã thanh toán</div><div class="value">${App.money(fin.paid)}</div></div>
         <div class="stat red"><div class="label">Còn nợ</div><div class="value">${App.money(fin.debt)}</div></div></div>
       <div class="card"><div class="card-head"><h3>Lịch sử thanh toán</h3><div class="spacer"></div><button class="btn primary" data-act="add">+ Thanh toán</button></div><div id="t"></div></div>`;

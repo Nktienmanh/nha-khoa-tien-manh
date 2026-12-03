@@ -81,7 +81,7 @@
         { label: 'Mã hồ sơ', value: p => p.code }, { label: 'Họ tên', value: p => p.name }, { label: 'Điện thoại', value: p => p.phone },
         { label: 'Giới tính', value: p => p.gender }, { label: 'Ngày sinh', value: p => App.fmtDate(p.dob) }, { label: 'Email', value: p => p.email },
         { label: 'Địa chỉ', value: p => p.address }, { label: 'Nguồn', value: p => App.nameOf('sources', p.sourceId) },
-        { label: 'Tiền sử bệnh', value: p => (p.medicalHistory || []).join(', ') }, { label: 'Tổng điều trị', value: p => App.patientFinance(p.id).treated },
+        { label: 'Tiền sử bệnh', value: p => (p.medicalHistory || []).join(', ') }, { label: 'Tổng chi phí', value: p => App.patientFinance(p.id).totalCost },
         { label: 'Đã thanh toán', value: p => App.patientFinance(p.id).paid }, { label: 'Công nợ', value: p => App.patientFinance(p.id).debt },
         { label: 'Ngày tạo', value: p => App.fmtDate(p.createdAt) }, { label: 'Ghi chú', value: p => p.note }
       ], el._rows);

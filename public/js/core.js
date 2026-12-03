@@ -97,7 +97,10 @@ App.patientFinance = pid => {
   const treated = App.sum(App.S.treatmentSessions.filter(s => s.patientId === pid), s => s.amount);
   const tx = App.S.transactions.filter(t => t.patientId === pid);
   const paid = App.sum(tx.filter(t => t.type === 'thu'), t => t.amount) - App.sum(tx.filter(t => t.type === 'chi'), t => t.amount);
-  return { planTotal, treated, paid, debt: treated - paid, remainingPlan: planTotal - treated };
+  // Chi phí phát sinh ghi trực tiếp lúc thanh toán (khi không ghi qua tiến trình điều trị)
+  const charged = App.sum(tx.filter(t => t.type === 'thu'), t => Number(t.charge) || 0);
+  const totalCost = treated + charged;
+  return { planTotal, treated, charged, totalCost, paid, debt: totalCost - paid, remainingPlan: planTotal - treated };
 };
 App.planDone = p => App.sum(App.S.treatmentSessions.filter(s => s.planId === p.id), s => s.amount);
 
@@ -172,9 +175,25 @@ App.readForm = function (form, fields) {
   }
   return out;
 };
-App.bindMoney = root => root.querySelectorAll('[data-money]').forEach(el => el.addEventListener('input', () => {
-  const n = String(el.value).replace(/[^\d]/g, ''); el.value = n ? Number(n).toLocaleString('vi-VN') : '';
-}));
+/* Ô tiền: tự thêm dấu chấm hàng nghìn nhưng giữ nguyên vị trí con trỏ (tính theo số chữ số đứng trước con trỏ) */
+App.bindMoney = root => root.querySelectorAll('[data-money]').forEach(el => {
+  el.addEventListener('keydown', e => {
+    // Xóa ngay sau/trước dấu chấm thì xóa luôn chữ số kế bên, thay vì không có tác dụng
+    if ((e.key !== 'Backspace' && e.key !== 'Delete') || el.selectionStart !== el.selectionEnd) return;
+    const pos = el.selectionStart, ch = e.key === 'Backspace' ? el.value[pos - 1] : el.value[pos];
+    if (ch === '.') el.setSelectionRange(e.key === 'Backspace' ? pos - 1 : pos + 1, e.key === 'Backspace' ? pos - 1 : pos + 1);
+  });
+  el.addEventListener('input', () => {
+    const raw = String(el.value), caret = el.selectionStart ?? raw.length;
+    const digitsBefore = raw.slice(0, caret).replace(/\D/g, '').replace(/^0+(?=\d)/, '').length;
+    const n = raw.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 15);
+    const out = n ? Number(n).toLocaleString('vi-VN') : '';
+    el.value = out;
+    let pos = 0, seen = 0;
+    while (pos < out.length && seen < digitsBefore) { if (/\d/.test(out[pos])) seen++; pos++; }
+    if (document.activeElement === el) el.setSelectionRange(pos, pos);
+  });
+});
 App.formModal = function ({ title, fields, data = {}, onSubmit, size = '', submitText = 'Lưu', extraHtml = '', onRender }) {
   const form = document.createElement('form');
   form.innerHTML = `<div class="form-grid">${fields.map(f => App.fieldHtml(f, data[f.name] ?? (typeof f.default === 'function' ? f.default() : f.default))).join('')}</div>${extraHtml}`;
