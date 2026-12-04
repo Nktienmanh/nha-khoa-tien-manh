@@ -58,7 +58,7 @@
           rows, pageSize: 20, empty: 'Chưa có khách hàng nào',
           columns: [
             { label: 'Mã hồ sơ', render: p => App.esc(p.code) },
-            { label: 'Họ tên', render: p => `<a href="#/patient/${p.id}" class="bold">${App.esc(p.name)}</a>${p.tags ? `<div>${p.tags.split(',').filter(Boolean).map(t => App.badge(t.trim(), 'teal')).join(' ')}</div>` : ''}` },
+            { label: 'Họ tên', render: p => `<a href="#/patient/${p.id}" class="bold">${App.esc(p.name)}</a>${p.tags ? `<div>${p.tags.split(',').filter(Boolean).map(t => App.badge(t.trim(), 'purple')).join(' ')}</div>` : ''}` },
             { label: 'Điện thoại', render: p => App.esc(p.phone || '') },
             { label: 'Năm sinh', render: p => p.dob ? `${p.dob.slice(0, 4)} <span class="muted small">(${App.age(p.dob)}t)</span>` : '' },
             { label: 'Địa chỉ', render: p => App.esc(p.address || '') },
