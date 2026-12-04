@@ -111,6 +111,7 @@ table.tbl { width: 100%; border-collapse: collapse; background: #fff; }
 .badge.blue { background: #dbeafe; color: #1d4ed8; }
 .badge.teal { background: var(--primary-50); color: var(--primary-600); }
 .badge.gray { background: #f3f4f6; color: #4b5563; }
+.badge.purple { background: #f3e8ff; color: #7e22ce; }
 .text-red { color: var(--danger); }
 .text-green { color: var(--success); }
 .text-blue { color: #2563eb; }
