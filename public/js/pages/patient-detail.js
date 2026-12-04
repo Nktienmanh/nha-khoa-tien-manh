@@ -1,8 +1,8 @@
 /* Hồ sơ khách hàng - chi tiết với các tab */
 (function () {
   const TABS = [
-    ['info', 'Thông tin cơ bản'], ['exam', 'Khám & Điều trị'], ['rx', 'Đơn thuốc'], ['images', 'Thư viện ảnh'],
-    ['labs', 'Xưởng/Vật tư'], ['appts', 'Lịch hẹn'], ['pay', 'Thanh toán'], ['care', 'Chăm sóc'], ['history', 'Lịch sử thao tác']
+    ['info', 'Thông tin cơ bản'], ['images', 'Thư viện ảnh'], ['appts', 'Lịch hẹn'], ['pay', 'Thanh toán'], ['care', 'Chăm sóc'],
+    ['history', 'Lịch sử thao tác'], ['exam', 'Khám & Điều trị'], ['rx', 'Đơn thuốc'], ['labs', 'Xưởng/Vật tư']
   ];
   const INDICATIONS = ['Chụp X-quang quanh chóp', 'Chụp X-quang toàn cảnh (Panorama)', 'Chụp Cephalo', 'Chụp CT Cone Beam', 'Xét nghiệm máu', 'Chụp ảnh trong miệng', 'Lấy dấu mẫu hàm'];
   const IMG_CATS = ['Trước điều trị', 'Trong điều trị', 'Sau điều trị', 'X-quang', 'Giấy tờ', 'Khác'];
