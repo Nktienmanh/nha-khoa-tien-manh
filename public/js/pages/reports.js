@@ -108,11 +108,11 @@
         rb.innerHTML = `<div class="grid g3 mb"><div class="stat red"><div class="label">Tổng công nợ</div><div class="value">${App.money(App.sum(rows, x => x.debt))}</div></div><div class="stat"><div class="label">Số khách còn nợ</div><div class="value">${rows.length}</div></div></div><div class="card"><div id="t"></div></div>`;
         App.table(rb.querySelector('#t'), { rows, columns: [
           { label: 'Mã', render: x => App.esc(x.p.code) }, { label: 'Khách hàng', render: x => `<a href="#/patient/${x.p.id}/pay">${App.esc(x.p.name)}</a>` }, { label: 'SĐT', render: x => App.esc(x.p.phone || '') },
-          { label: 'Đã điều trị', cls: 'num', render: x => App.money(x.treated) }, { label: 'Đã thanh toán', cls: 'num', render: x => App.money(x.paid) },
+          { label: 'Tổng chi phí', cls: 'num', render: x => App.money(x.totalCost) }, { label: 'Đã thanh toán', cls: 'num', render: x => App.money(x.paid) },
           { label: 'Còn nợ', cls: 'num', render: x => `<b class="text-red">${App.money(x.debt)}</b>`, total: rs => App.money(App.sum(rs, x => x.debt)) },
           { label: '', render: x => `<button class="btn sm primary" data-act="pay" data-id="${x.p.id}">Thu nợ</button>` }] });
         App.on(rb, { pay: id => App.paymentForm(id) });
-        exportFn = () => App.exportCSV('cong-no.csv', [{ label: 'Mã', value: x => x.p.code }, { label: 'Họ tên', value: x => x.p.name }, { label: 'SĐT', value: x => x.p.phone }, { label: 'Đã điều trị', value: x => x.treated }, { label: 'Đã thanh toán', value: x => x.paid }, { label: 'Còn nợ', value: x => x.debt }], rows);
+        exportFn = () => App.exportCSV('cong-no.csv', [{ label: 'Mã', value: x => x.p.code }, { label: 'Họ tên', value: x => x.p.name }, { label: 'SĐT', value: x => x.p.phone }, { label: 'Tổng chi phí', value: x => x.totalCost }, { label: 'Đã thanh toán', value: x => x.paid }, { label: 'Còn nợ', value: x => x.debt }], rows);
       }
 
       if (st.tab === 'appt') {

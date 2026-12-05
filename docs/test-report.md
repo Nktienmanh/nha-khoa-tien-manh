@@ -1,53 +1,30 @@
-# Báo cáo kiểm thử - commit 6cc7288
+# Báo cáo kiểm thử - nhánh `sua-thanh-toan-tab-nhan` (nền origin/multi-tenant)
 
-Phạm vi: `public/js/core.js`, `public/js/pages/patient-detail.js`, `public/js/pages/patients.js`, `public/css/style.css`.
-Ngày: 2026-12-04. Không có docs/spec.md; tiêu chí lấy từ yêu cầu của Boss (AC-1..AC-6).
+Ngày: 2026-12-05. Người kiểm: Tester. Không sửa code nghiệp vụ, không commit/push, không kết nối Firebase thật, không chạy `firebase`, không sửa public/firebase-config.js của dự án.
 
-## Kết luận tổng: PASS
-
-- Test tự động `tests/payment.test.js`: 24/24 PASS (chạy: `node tests/payment.test.js`).
-- Chạy server.js trên bản sao với dữ liệu giả (cổng 3925, config Firebase rỗng): sửa phiếu không mất trường nào.
-- Không tìm thấy lỗi. Không có thay đổi nào có thể gây mất, xóa hay ghi đè sai dữ liệu hiện có.
-
-An toàn khi test: không kết nối Firebase, không chạy lệnh `firebase`, không sửa `public/firebase-config.js` trong dự án (chỉ ghi đè bản sao trong scratchpad). Test unit nạp code vào `vm` với document/fetch giả (fetch ném lỗi nếu bị gọi). Server bản sao đã tắt (cổng 3925 không còn nghe). `git status` của dự án chỉ có thêm `tests/` và `docs/`.
+## Kết luận: PASS (không phát hiện lỗi chặn deploy; có 2 ghi chú nhỏ)
 
 ## Bảng tiêu chí
 
-| AC | Trạng thái | Bằng chứng |
-|---|---|---|
-| AC-1 Ô tiền | PASS | Test AC-1a..1i: gõ liên tục 1234567 thành `1.234.567`; chèn chữ số vào giữa thì con trỏ nằm ngay sau chữ số vừa gõ (kể cả khi dấu chấm mới chèn thêm trước con trỏ); Backspace ngay sau dấu chấm và Delete ngay trước dấu chấm xóa chữ số kế bên (`1.234.567` thành `234.567` và `134.567`); Backspace/Delete thường và xóa vùng chọn không bị can thiệp; bỏ số 0 đầu (`000123` thành `123`, `0` giữ `0`); chữ cái bị loại; giới hạn 15 chữ số; `readForm` đọc `29.000.000` ra 29000000, rỗng ra 0. |
-| AC-2 patientFinance | PASS | Test AC-2a: debt = treated + charged - paid. charged chỉ cộng `charge` của phiếu `thu`; `charge` trên phiếu `chi` bị bỏ qua; phiếu `chi` giảm paid; khách khác không bị tính. Có thêm `totalCost` và `charged`; `planTotal`, `treated`, `paid`, `debt`, `remainingPlan` giữ nguyên ý nghĩa. core.js:97-104. |
-| AC-3 Tương thích dữ liệu cũ | PASS | Test AC-3a/b/c: phiếu không có `charge` cho `charged=0`, `debt = treated - paid` đúng công thức cũ. `charge` là null, chuỗi rỗng, chuỗi rác, hoặc `amount` thiếu đều không NaN/undefined (`Number(t.charge) \|\| 0`). Khách không có dữ liệu cho toàn số 0. |
-| AC-4 Form thanh toán | PASS | Test AC-4a..4h. Ví dụ nợ cũ 0 + chi phí 29.000.000, khách trả 15.000.000 cho "Còn nợ sau lần này" = 14.000.000. Sửa phiếu thu cũ (không có charge), phiếu thu có charge và phiếu chi: "Nợ cũ" loại trừ đúng ảnh hưởng của chính phiếu. Loại `chi`: ô chi phí ẩn (`show`), phần tóm tắt tính chi phí = 0, submit lưu `charge = 0`. Số âm bị chặn (không gọi save). Cả amount và charge bằng 0 bị chặn; chỉ một trong hai > 0 thì cho lưu. |
-| AC-5a Save/merge | PASS | Xem phần rủi ro bên dưới. |
-| AC-5b Commit không xóa/migrate | PASS | Xem phần rủi ro bên dưới. |
-| AC-5c Deploy hosting | PASS | firebase.json: `hosting.public = "public"`; Firestore chỉ được khai báo cho rules và indexes, mà `--only hosting` không đụng tới. |
-| AC-6 Nơi khác dùng patientFinance | PASS | dashboard.js:5 (`totalDebt`), patients.js:53/84-85 (danh sách và xuất Excel), reports.js:102/107 chỉ dùng `.debt` và spread trường mới, không lỗi. Test mô phỏng totalDebt và reports cho kết quả đúng, không NaN. `printReceipt` với phiếu cũ và mới không sinh "NaN"/"undefined"; phiếu chỉ in dòng "Chi phí phát sinh" khi charge > 0. |
+| AC | Nội dung | Kết quả | Bằng chứng |
+|----|----------|---------|-----------|
+| AC-1 | `node tests/payment.test.js` | PASS | 24 passed, 0 failed. Test nạp core.js/patient-detail.js thật của nhánh này vào vm với đối tượng giả; không thấy chỗ nào thiếu do khác biệt multi-tenant (core.js đã có `show`, `hint`, `data-field`, `onRender` trong App.formModal/fieldHtml). Lưu ý: test không chạy firebase-adapter.js nên không kiểm lớp Firestore (xem AC-3). |
+| AC-2 | Diff chỉ đụng file cho phép | PASS | `git diff --name-only origin/multi-tenant..HEAD`: docs/test-report.md, public/css/style.css, public/js/core.js, public/js/pages/patient-detail.js, public/js/pages/patients.js, tests/payment.test.js. Không đụng firebase-adapter.js, firestore.rules, firebase.json, admin.html, nhan-ma.html, public/admin/*, main.js. Đã đọc từng hunk: chỉ thêm/đổi bindMoney, patientFinance, paymentForm, printReceipt, tabPay, TABS, badge; không có hunk nào xóa/ghi đè đoạn license, readonly, tenant (grep `readonly|licen` trong 3 file JS bị sửa không có kết quả, tức các file này vốn không chứa logic bản quyền; việc chặn khi hết hạn nằm ở firebase-adapter.js và firestore.rules, không bị đụng). |
+| AC-3 | Rules cho phép ghi `charge`; PUT là merge | PASS | firestore.rules: `match /{col}/{id}` dưới tenants/{tid} cho `allow write: if isMember(tid) && licenseActive(tid)` với mọi col trừ users/branches/meta/logs; không có ràng buộc tên trường nào với transactions, nên `charge` được ghi. firebase-adapter.js:473 PUT dùng `ref.doc(id).set(clean(patch), { merge: true })` nên giữ trường cũ; POST (dòng 445) `set(data)` tạo mới giữ nguyên `charge`. `clean` = JSON.parse(JSON.stringify) chỉ bỏ undefined. |
+| AC-4 | Mọi nơi dùng patientFinance không vỡ | PASS | grep toàn bộ: dashboard.js:5 (dùng `.debt`), patients.js:53,84,85 (`.debt`, `.totalCost`, `.paid`), reports.js:102 (`.debt`), reports.js:107-115 (spread `...fin`, dùng `.treated/.paid/.debt`), patient-detail.js:25,429,481,492. Mọi trường cũ (planTotal, treated, paid, debt, remainingPlan) vẫn còn; thêm charged, totalCost. finance.js không gọi patientFinance. |
+| AC-5 | Dữ liệu cũ không có `charge` tính như trước | PASS | `Number(t.charge) \|\| 0` cho undefined/null/rác = 0, nên debt = treated - paid như cũ. Test AC-3a/3b trong tests/payment.test.js pass; thêm phiếu không charge qua API nội bộ vẫn lưu bình thường. |
+| AC-6 | Chạy bản copy chế độ nội bộ, API, đọc db.json | PASS | Bản copy ở scratchpad\nktm-qa2, firebase-config.js trong bản copy = `window.FIREBASE_CONFIG = {};`, cổng 3935, đã tắt (không còn tiến trình LISTEN). Đăng nhập admin, POST patients (201), POST appointments (201), POST transactions có charge=29.000.000 amount=15.000.000 (201), PUT transactions đổi amount=20.000.000 và content. db.json: phiếu sau PUT còn đủ type, date, charge=29000000, method, patientId, person, group, code, createdAt, createdBy, thêm updatedAt/updatedBy. Phiếu không charge cũng tạo được. |
 
-## Đánh giá rủi ro mất dữ liệu
+## Đánh giá rủi ro khi deploy lên website
 
-Kết luận: **rủi ro mất, xóa hoặc ghi đè sai dữ liệu hiện có là rất thấp, gần như không có**, vì các lý do sau.
+Mức rủi ro: THẤP, với điều kiện deploy từ chính nhánh này (nền multi-tenant) và chỉ deploy hosting.
 
-1. **Save là merge, không ghi đè cả document.**
-   - Firestore: `firebase-adapter.js:283` dùng `ref.doc(id).set(clean(patch), { merge: true })`, tức chỉ cập nhật các trường gửi lên. Bản ghi cache trong bộ nhớ cũng là `{ ...existing, ...patch }` (dòng 285-286).
-   - server.js (chế độ file): PUT làm `list[idx] = { ...list[idx], ...body, ... }`, cũng là merge.
-   - Kiểm chứng thực tế trên bản sao server.js: tạo phiếu kiểu cũ (không có `charge`, kèm trường lạ `legacyField`, `note`), rồi PUT đúng payload mà `paymentForm` gửi khi sửa. Đọc lại `data/db.json`: không mất trường nào ("keys lost: none"); `legacyField`, `note`, `code`, `createdAt` còn nguyên; `charge` và `amount` được cập nhật. PUT một phần cũng giữ `legacyField`. Số phiếu và số khách không đổi, các phiếu khác không bị đụng.
-2. **Form sửa gửi đủ trường.** `paymentForm` lấy dữ liệu ban đầu `{ charge: 0, type: 'thu', ...x }` (giữ mọi trường cũ), và lưu `{ ...v, patientId, categoryId: x.categoryId || cat?.id, person, group }` (patient-detail.js:466-473). Test AC-5a xác nhận id đúng, `categoryId` cũ được giữ, và các trường của `x` có trong data.
-3. **Commit 6cc7288 chỉ đổi 4 file giao diện.** Không động `firestore.rules`, `firebase.json`, `server.js`, `firebase-adapter.js`. Không thêm lệnh xóa (`App.remove`, `splice`, `delete`), không có migrate, không đổi tên collection hay trường. Các dòng thêm vào được grep và không có gì liên quan (lần khớp duy nhất là `e.key !== 'Delete'` của phím).
-4. **Điểm duy nhất ghi thêm dữ liệu:** trường mới `charge` trên phiếu thu khi người dùng chủ động lưu; phiếu cũ không bị sửa cho tới khi mở và lưu lại. Khi sửa một phiếu từ `thu` sang `chi`, `charge` bị đặt về 0 (đúng thiết kế AC-4).
-5. **Deploy:** `firebase deploy --only hosting` chỉ tải thư mục `public/` (firebase.json); dữ liệu Firestore không bị thay.
-6. **Lưu ý (không phải lỗi):** công thức nợ thay đổi theo thiết kế. Số "Đã điều trị" giờ gọi là "Tổng chi phí" = điều trị + chi phí phát sinh. Với dữ liệu cũ (không có `charge`) con số hiển thị không đổi (AC-3). Các khoản nợ chỉ đổi khi người dùng nhập `charge` mới. Chưa thử trình duyệt thật; hành vi con trỏ được kiểm bằng input giả lập (selectionStart/setSelectionRange), nên nên thử nhanh bằng tay trên trình duyệt trước khi deploy.
+- Phạm vi thay đổi chỉ là giao diện/tính toán phía client (core.js, patient-detail.js, patients.js, style.css). Không đụng adapter Firestore, rules, license, firebase.json, nên không lặp lại sự cố lần trước (bản cũ ghi đè bản multi-tenant).
+- Không có thay đổi schema bắt buộc: `charge` là trường tùy chọn, rules không chặn, dữ liệu cũ tính như trước.
+- Điều kiện cần giữ: (1) deploy từ nhánh này, không từ main; (2) chỉ `firebase deploy --only hosting`, không deploy firestore rules từ nhánh khác; (3) trước deploy xác nhận public/firebase-config.js là cấu hình thật (bản trong repo giữ nguyên, không bị sửa) và public/ không chứa file của bản cũ; (4) nên thử một phiếu thu có charge trên website sau deploy (tài khoản còn hạn) vì Rules/adapter chưa được chạy với Firestore thật trong phiên kiểm này (rules chỉ đọc bằng mắt, không chạy emulator).
+- Giới hạn kiểm: GUI/trình duyệt chưa chạy (con trỏ ô tiền, giao diện form, màu badge chỉ được kiểm qua test giả lập vm và đọc code).
 
-## Danh sách lỗi
+## Lỗi / ghi chú (không chặn)
 
-Không có lỗi.
-
-Ghi chú nhỏ (UX, không ảnh hưởng dữ liệu): với phiếu mới, `amount` mặc định bằng nợ hiện tại và không tự cập nhật khi người dùng nhập `charge`; người dùng phải tự nhập số khách trả (phần "Còn nợ sau lần này" vẫn tính đúng theo giá trị đang nhập).
-
-## File liên quan
-
-- tests/payment.test.js (test mới)
-- public/js/core.js (bindMoney 179-196, readForm, patientFinance 95-104, save/update 26-51)
-- public/js/pages/patient-detail.js (paymentForm 428-475, printReceipt)
-- public/js/firebase-adapter.js (PUT merge 283), server.js (PUT merge)
-- firebase.json
+1. Ghi chú nhỏ, hiển thị: public/js/pages/reports.js:111 tab Công nợ vẫn có cột "Đã điều trị" (x.treated) trong khi còn nợ giờ = treated + charged - paid, nên với khách có charge các cột không cộng khớp (ví dụ treated 0, paid 15tr, nợ 14tr). Đề xuất đổi sang `x.totalCost` ("Tổng chi phí"). Cũng áp dụng cho dòng xuất CSV cong-no.csv (reports.js:115) nếu có cột treated.
+2. Ghi chú nhỏ: trang Thu/Chi chung (public/js/pages/finance.js:11,21) sửa phiếu của khách không có ô `charge`; vẫn an toàn vì PUT merge giữ nguyên `charge`, nhưng người dùng không thấy/sửa được charge ở đó (chỉ sửa ở hồ sơ khách).
